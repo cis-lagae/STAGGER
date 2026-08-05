@@ -226,7 +226,7 @@ t60g45m20             6000.0           6061.5           9.8              4.50   
 t60g45m30             6000.0           6015.6           6.4              4.50        -3.00       6.97        3.28        True        False       False
 t60g45m40             6000.0           6026.9           4.9              4.50        -4.00       6.97        3.29        True        False       False
 t60g45p05             6000.0           6002.4           13.4             4.50        0.50        7.18        2.04        True        True        False
-t60g50m00             6000.0           0.0              0.0              5.00        0.00        0.00        0.00        False       True        False       Model in progress!
+t60g50m00             6000.0           6027.9           6.8              5.00        0.00        2.27        0.60        True        True        False                                                                                                            
 t65g40m00             6500.0           6437.2           11.8             4.00        0.00        27.88       16.53       True        False       False
 t65g40m05             6500.0           6499.6           17.3             4.00        -0.50       26.89       15.11       True        False       False
 t65g40m10             6500.0           6433.6           19.4             4.00        -1.00       22.90       14.89       True        False       True

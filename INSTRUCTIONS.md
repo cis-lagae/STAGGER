@@ -13,6 +13,11 @@ When computing a Stagger model it goes though different versions starting at v00
 The final version number is not important for the users of the grid, but it is still reflected in the naming of the output.
 Example: t50g20m0005.dat, combines the model name 't50g20m00' with the version number '05'.
 
+##
+
+For the latest updates to these scripts, please refer to the github page: https://github.com/cis-lagae/STAGGER
+
+##
 
 ## STAGGER format
 
