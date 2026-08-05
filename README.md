@@ -17,5 +17,6 @@ Note! If Teff_real is zero, the model is not yet processed to be in the public g
 
 
 Written and maintained by Cis Lagae, University of Warwick (UK).
+GDL functions and EOSrhot tables were created by Anish Amarsi (Uppsala University)
 
 email: cis.lagae@warwick.ac.uk
