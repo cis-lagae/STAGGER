@@ -3,8 +3,6 @@ Overview of the updated staggergrid with instructions how to use the data.
 Relevant links: [Rodríguez Díaz et al. (2024)](https://ui.adsabs.harvard.edu/abs/2024arXiv240507872R/abstract) and
 [STAGGER-website](https://3dsim.oca.eu/fr/the-stagger-grid-2-0)
 
-For the latest updates to these scripts, please refer to the github page: https://github.com/cis-lagae/STAGGER
-
 The grid contains ten snapshots for each model atmosphere, carefully selected using the procedure defined in the paper.
 Each snapshot is presented in the original STAGGER format (316 MB) and a processed format (35 MB) that is ready to be used in spectrum synthesis codes. 
 In addition, the equation of state (EOS) is stored in a separate binary file, which can be used to compute additional variables such as pressure, entropy and optical depth at 500 nm. 
