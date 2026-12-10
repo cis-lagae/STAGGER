@@ -3,20 +3,19 @@
 
 
 """
-@AUTHOR: Louis Manchon
+@AUTHOR: Louis Manchon                             
 @ORGN: Århus University, Stellar Astrophysic Center
-@FILE: CEOStab.py
-@DATE: July 2016
+@FILE: CEOStab.py                                   
+@DATE: July 2016                                   
 """
 
-# from const import *
 import numpy as np
 from scipy import interpolate
 from bisect import *
 import math, os, glob
 
 
-#At the end, -ln(uua)
+#At the end, -ln(uua) 
 
 __metaclass__ = type
 
@@ -65,7 +64,7 @@ class CEOStab:
         if (self.ul, self.ur, self.ut) != (1., 1., 1.):
             # If not in simulation units
             self.conversion()
-
+			
 
     def read_eos(self, endian = '>'):
         """
@@ -110,8 +109,8 @@ class CEOStab:
 
         f.close()
         #print("[Done]")
-
-
+        
+        
     def conversion(self):
         """
         Convert ``tab`` to simulation unit.
@@ -183,11 +182,12 @@ class CEOStab:
             ln(temperature) in table units for rhot table.
         j : int
             Index of variable: ``0 = lnPther`` (thermal pressure),
-            ``1 = ln alpha_Ross`` (Rosseland absorption coefficient),
+            ``1 = ln alpha_Ross`` (Rosseland extinction coefficient),
             ``2 = lnT`` (temperature) for rhoe table,
-            ``2 = lne`` (internal energy per mass) for rhot table
+            ``2 = lne`` (internal energy per mass) for rhot table,
             ``3 = ln ne`` (electron density ATTENTION: normalized to 10^12),
-            ``4 = ln kap_Planck``, ``5 = ln kap_500``.
+            ``4 = ln alpha_Planck`` (Planck mean extinction coefficient),
+            ``5 = ln alpha_500`` (standard extinction coefficient at 500 nm).
         i : int
             Derivative index; ``0 = f``, ``1 = df/dlne``, ``2 = df/dlnrho``
         linear : bool
@@ -342,13 +342,13 @@ class CEOStab:
                 print('Vertical must be equal to 0, 1, or 2.')
         else:
             print('Unsupported ndim value: ndim =', ndim)
-
+	
         # Dimensions of var array;
         # Define arrays res and dres that will contain result and its finite increment
         nx, ny, nz = var.shape
         dresult = np.empty((nx, ny, nz), dtype = 'f4')
         result = np.empty((nx, ny, nz), dtype = 'f4')
-
+		
         # spline integration ?
         if spline:
             dvarl = np.empty((nx, ny, nz), dtype = 'f4')
@@ -373,7 +373,7 @@ class CEOStab:
             dvarl[:, :, 0] = 2.0 * (varl[:, :, 1] - varl[:, :, 0])
             dvarl[:, :, nz - 1] = 2.0 * (varl[:, :, nz - 1] - varl[:, :, nz - 2])
             dresult[:, :, 0] = var[:, :, 0] * (depth[1] - depth[0])
-
+			
             for n in range(1,  nz - 1):
                 #delta = depth[n] - depth[n - 1]
                 #a1 = var[n - 1, :, :] * 0.5 * (1.0 + 0.08333333 * dvarl[n - 1, :, :])
@@ -455,11 +455,13 @@ class CEOStab:
     # 1. vari: temperature or pressure
     # 2. lnrho: ln(density)
     # 3. e_init: initial guess for internal energy per mass.
+    # 4. linear_interp_in_lookup_eos: use linear interpolation in lookup_eos?
     #
     # NOTE: This routine is not suitable for rhot tables!
     def reverse_rhoetab_get_e(self, vari, lnrho, e_init, \
-    vari_name='temperature', itmax=50, eps=1.0e-4, dbg=False, quiet=True):
-
+    linear_interp_in_lookup_eos=False, vari_name='temperature', \
+    itmax=50, eps=1.0e-4, dbg=False, quiet=True):
+    
         # Input quantity can be (T,lnrho) or (P,lnrho).
         if vari_name=='temperature':
             index_vari = 2
@@ -468,12 +470,15 @@ class CEOStab:
         else:
             print('Error: vari_name must be temperature or pressure.')
             return
-
+        #end if
+    
         for it in range(itmax):
             # Read EOS table to get the temperature for the guess of
             # internal energy per mass.
-            lnf_guess = self.lookup_eos(lnrho, np.log(e_init), index_vari, 0)
-            dlnfguess_dlne = self.lookup_eos(lnrho, np.log(e_init), index_vari, 1)
+            lnf_guess = self.lookup_eos(lnrho, np.log(e_init), \
+            index_vari, 0, linear=linear_interp_in_lookup_eos)
+            dlnfguess_dlne = self.lookup_eos(lnrho, np.log(e_init), \
+            index_vari, 1, linear=linear_interp_in_lookup_eos)
 
             f_guess = np.exp(lnf_guess)
             # Pay attention to units here: internal energy per mass
@@ -492,10 +497,13 @@ class CEOStab:
             e_init = (e_init*1e-12 + de)*1e+12
 
             if dbg:
-                print( "Maximum temperature difference: \n", np.max(np.abs(diff_tt)) )
+                print( "Maximum difference in " + vari_name + ": \n", \
+                np.max(np.abs(diff_f)) )
+            #end if
 
             # Exit if reaches the required accuracy.
             if (err<eps): return e_init
+        #end for
 
         if not quiet: print("Warning, not converged: ", err, eps)
 
@@ -512,15 +520,18 @@ class CEOStab:
     # 3. lnrho_init: initial guess for ln density.
     #
     # NOTE: This routine is not suitable for EOSrhoe tables!
-    def reverse_rhottab_get_lnrho(self, Pther, lnT, lnrho_init, \
+    def reverse_rhottab_get_lnrho(self, Pther, lnT, \
+    lnrho_init, linear_interp_in_lookup_eos=False, \
     itmax=50, eps=1e-4, dbg=False, quiet=True):
 
         for it in range(itmax):
             # Read EOSrhot table to get the thermal pressure for the guess of density.
-            Pther_guess = np.exp( self.lookup_eos(lnrho_init, lnT, 0, 0) )
+            Pther_guess = np.exp( self.lookup_eos(lnrho_init, lnT, 0, 0, \
+            linear=linear_interp_in_lookup_eos) )
 
             # dlnP_dlnrho for the guess of density.
-            dlnPtherguess_dlnrho = self.lookup_eos(lnrho_init, lnT, 0, 2)
+            dlnPtherguess_dlnrho = self.lookup_eos(lnrho_init, lnT, 0, 2, \
+            linear=linear_interp_in_lookup_eos)
             dPther_drho = dlnPtherguess_dlnrho * (Pther_guess / np.exp(lnrho_init))
 
             # Calculate the difference between real and obtained thermal pressure.
@@ -545,8 +556,14 @@ class CEOStab:
         return
 
     #=================Added by Zhou: get entropy from EOS table==================#
-    def entropy_tab(self):
-
+    # ATTENTION: this routine might be problematic, need to investigate further!
+    # Input: ss_unit -- unit in which the entropy is returned, e.g. ss_unit=1e8
+    #   returns entropy in units of 1e8 erg/g/K (table in CGS). Default: table units.
+    #   NOTE: earlier versions hard-coded a factor 1e-8 on both the first AND second
+    #   derivatives, which scaled the Euler-Maclaurin correction term twice (1e-16).
+    #   The scaling is now applied once, to the integrated entropy.
+    def entropy_tab(self, ss_unit=1.0):
+    
         #---------------------------------------------------------------------------#
         # Integration based on the Euler–Maclaurin formula
         # int_x1^x2 = 0.5*(f(x1)+f(x2))*(x2-x1) + (1/12)*(f'(x1)-f'(x2))*(x2-x1)^2 + O((x2-x1)^4)
@@ -577,9 +594,9 @@ class CEOStab:
 
         # First law: ds = de/T - (P/(T*rho^2))*drho
         # We first fix density: ds = (de/T)_{rho} ==> (ds/de)_{rho} = 1/T
-        dss_dlne = np.divide(np.exp(self.lnetb), Ttab[0,:]) * 1.0e-8 # Note this factor
+        dss_dlne = np.divide(np.exp(self.lnetb), Ttab[0,:])
         # d^2s/dlne^2 = (d/dlne)(e/T) = (e/T)*(1-dlnT/dlne)
-        d2ss_dlne2 = dss_dlne * (1.0 - dlnT_dlne[0,:]) * 1.0e-8 # Note this factor
+        d2ss_dlne2 = dss_dlne * (1.0 - dlnT_dlne[0,:])
 
         # Integrate specific entropy using the Euler–Maclaurin formula
         # Note: here we assume that the specific entropy at minimum density
@@ -591,14 +608,14 @@ class CEOStab:
         # (ds/drho)_{e} = -P/(T*rho^2)
         for jj in range(0,self.Netab):
             dss_dlnrho = np.divide( -Ptab[:,jj], \
-            np.multiply(np.exp(self.lnrtb), Ttab[:,jj]) ) * 1.0e-8 # Note this factor
+            np.multiply(np.exp(self.lnrtb), Ttab[:,jj]) )
             d2ss_dlnrho2 = np.multiply( dss_dlnrho, \
-            -1.0 + dlnP_dlnrho[:,jj] - dlnT_dlnrho[:,jj] ) * 1.0e-8 # Note this factor
+            -1.0 + dlnP_dlnrho[:,jj] - dlnT_dlnrho[:,jj] )
 
             # Integrate over density (at fixed energy density).
             ss[:,jj] = EM_int(self.lnrtb, dss_dlnrho, d2ss_dlnrho2, ss[0,jj])
 
-        return ss
+        return ss / ss_unit
 
     #=================Added by Zhou: interpolate entropy table==============#
     # Different between this routine and the corresponding IDL script is <~10^(-3)
@@ -606,10 +623,10 @@ class CEOStab:
     # 2. ln(energy per mass) in table unit
     # 3. interpolation method: linear or spline?
     # Output: entropy in simulation box.
-    def lookup_entropy(self, lnrho, lne, linear=False):
+    def lookup_entropy(self, lnrho, lne, linear=False, ss_unit=1.0):
 
         # Calculate the table value of specific entropy.
-        ss = self.entropy_tab()
+        ss = self.entropy_tab(ss_unit=ss_unit)
         # Use scipy function to do interpolation, self.lnrtb and self.lnetb are used to create mesh.
         if linear:
             func_ss = interpolate.RectBivariateSpline(x=self.lnrtb, y=self.lnetb, z=ss, kx=1, ky=1)
@@ -619,3 +636,4 @@ class CEOStab:
         # Evaluate entropy.
         ss_interp = func_ss.ev(lnrho, lne)
         return ss_interp
+

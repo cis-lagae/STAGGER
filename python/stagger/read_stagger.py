@@ -124,20 +124,22 @@ def Read_mesh(sim,ver,path=os.getcwd()):
 #-------------------------------------------------------------------------------
 def Get_tau(ym, lnrho, lnemass, path, flag_tau='t500'):
     """
-        Computes optical depth tau at 500nm using the EOSrhoe.tab file.
+        Computes the optical depth (500 nm or Rosseland) using the EOSrhoe.tab file.
         
         ym: 1-dimensional array containing the vertical geometrical depth
         lnrho: log density in cgs units, direct output from read_snapshot
         lnemass: log energy per unit mass, direct output from read_snapshot
         path: path to the EOSrhoe.tab file
         flag_tau: flag to decide which optical depth to compute
-                -> t500: optical depth at 500nm
-                -> ross: rosseland optical depth
+                -> t500: optical depth at 500nm  (table variable j=5, ln alpha_500)
+                -> ross: rosseland optical depth (table variable j=1, ln alpha_Ross)
+        EOSrhoe table variables: 0 ln P, 1 ln alpha_Ross, 2 ln T, 3 ln n_e,
+                                 4 ln alpha_Planck, 5 ln alpha_500
 
     """
     if flag_tau == 't500':
-        #Extinction coefficient at 500 nm in log scale (cgs units)
-        lnabross = leos.lookup_eos(lnrho,lnemass,4,0,linear=False,PATH=path) - np.log(cst.uua)
+        #Extinction coefficient at 500 nm in log scale (cgs units); j=4 is the Planck mean
+        lnabross = leos.lookup_eos(lnrho,lnemass,5,0,linear=False,PATH=path) - np.log(cst.uua)
     elif flag_tau == 'ross':
         #Rosseland extinction coefficient in log scale (cgs units)
         lnabross = leos.lookup_eos(lnrho,lnemass,1,0,linear=False,PATH=path) - np.log(cst.uua)
