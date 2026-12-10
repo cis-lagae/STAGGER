@@ -1,0 +1,160 @@
+# Initial model for a new 3D Stagger simulation by scaling a relaxed model
+
+Creates the initial snapshot (`.scr`), mesh (`.msh`, `.dx`) and input namelist (`input.txt`) of a new
+Stagger model (B, e.g. `t40g50m00`) from a relaxed reference model (A, e.g. `t45g50m00`). The scaling uses
+two 1D MARCS models. It follows the plan of Yixiao Zhou's scaling pipeline (`scale/`, driven by
+`test_run_scale.py`; not included here) and Magic et al. (2013, A&A 557, A26, Sect. 2.2),
+without extrapolating the MARCS models below log τ = 2.
+
+## Requirements and setup
+- Python 3 with numpy, scipy, pandas and matplotlib; PyQt5 for the interactive mesh tool (without it the
+  automatic `pot` mesh is used).
+- The routines of this repository on `PYTHONPATH`:
+  ```bash
+  export PYTHONPATH=<repo>/python:<repo>/python/stagger:<repo>/python/post_processed:$PYTHONPATH
+  ```
+- A relaxed reference 3D run (`.msh`, `.dx`, `.scr`/`.dat`, `.hav`, `input.txt`) in `$STAGGER_RUNS/<ref_sim>/`.
+  Set `STAGGER_RUNS` to the folder holding your runs, or pass `--ref_path`. Without it, `../../runs_stagger` is used.
+- Optional: `STAGGER_GRID` points to the full grid. Only the `.hav` headers of three neighbouring models are
+  read, for the s_bot check in `report.txt`; the check is skipped if they are missing.
+- The EOS tables come from `<repo>/convec_tables/`; the two MARCS models are in `marcs_models/`.
+  For other models, add the MARCS models (from the MARCS website) and set the paths in `config.py`.
+
+## Quick start
+```bash
+cd initialising_new_models
+conda run -n condaenv python run_new_model.py --mode scaled3D             # t45g50m00 -> t40g50m00 (opens the interactive mesh tool)
+conda run -n condaenv python run_new_model.py --mode scaled3D --mesh pot  # same, automatic mesh, no window
+conda run -n condaenv python run_new_model.py --identity --mode scaled3D  # t45 -> t45: must reproduce the reference
+conda run -n condaenv python run_new_model.py --mesh yixiao --match 1.5 --out output/test
+```
+CLI options: `--mode {uniform,scaled3D}`, `--mesh {interactive,pot,file,yixiao,homologous,uniform}`,
+`--mesh_file <npz>`, `--match <log tau>`, `--out <dir>`, `--ref_path <dir>`, `--identity`. Everything else is set in `config.py` (`Config`).
+A run takes about 20 s and writes about 330 MB.
+
+## Method
+1. **Reference mean** (`reference.py`): horizontal averages of the reference (`.hav` of `ref_snaps`, via
+   `read_hav.get_hav`), ghost zones removed. ⟨τ_Ross⟩(y) is integrated from ⟨α_Ross⟩. Bottom-boundary inflow
+   values (`lnrbot`, `eebot`) come from the `.hav` header.
+2. **Two 1D models with Stagger's own EOS and opacity table** (`mean_model.build_1d`, `eos.py`):
+   - A: T(τ) = ⟨T⟩_ref(τ).
+   - B: T(τ) = ⟨T⟩_ref(τ) × T_MARCS,B / T_MARCS,A (`marcs.py`; the ratio is held constant outside the MARCS range).
+   - Zone 1 (log τ ≤ `logtau_match`, default 2): hydrostatic equilibrium on the τ scale, dP/dτ = g/κ_R, dy = dτ/α.
+   - Zone 2 (deeper): an adiabat in y, dlnρ/dy = ρg/(Γ1 P), de = (P/ρ) dlnρ.
+3. **Differential scaling** (`mean_model.scale_reference`): the B/A ratios of ρ, e and dy/dlogτ are applied
+   to the 3D reference mean on its own ⟨log τ⟩ layers. Differences between 1D and 3D (turbulent pressure,
+   inhomogeneities) cancel. The identity case is exact.
+4. **Bottom boundary** (`mean_model.bottom_values`): rbot and ebot (per volume, simulation units) come from the
+   bottom layer of the new mean, with the reference's inflow/mean ratios. The bottom entropy s_bot is written as
+   a comment below `ebot` in `input.txt`.
+5. **Mesh** (`mesh.py`): horizontal size sx = sx_ref (Teff_B/Teff_A)(g_A/g_B), rounded to 2 significant digits.
+   The 240 points in x and z are equidistant. The vertical mesh keeps the same number of points, from the top
+   to the bottom of the scaled model. By default y is shifted so that ⟨τ_Ross⟩(y=0) = 1 (`mesh_zero_tau1`).
+   Vertical modes (`mesh_mode`):
+   - `interactive` (default), `pot` and `file` all use the method of the Stagger-grid meshes (Magic et al. 2013,
+     Fig. 2; IDL `make_ym.pro` by Z. Magic, `make_ym_manual.pro`/`optim_depth_manual.pro` by R. Collet), in
+     `mesh_design.py`. The steps:
+     1. Guide function f = 1/√(max_xz |d ln α_Ross/dy|) of the scaled 3D cube.
+     2. A curve through a few nodes on f. The segments are linear and the corners are rounded by a Gaussian of
+        width `mesh_soft`. The shape is a linear top segment, a flat "pot" at the steep surface gradients, and
+        a linear bottom segment.
+     3. dy = a + b·curve, solved so that the points span the model exactly with min dy/dx = `mesh_min_aspect`
+        (0.25, the 1:4 limit). The maximum dy/dx is unbounded by default: Stagger-grid giants reach about 3
+        at the bottom. With an optional cap `mesh_max_aspect`, if the bottom would exceed it, max dy/dx is
+        fixed there instead and the pot becomes coarser ("active limit: max" in the report).
+     - `pot`: automatic nodes (`auto_nodes`, as in `make_ym.pro`), at these positions and values of f:
+
+       | node | position | value |
+       |---|---|---|
+       | top | top of the model | `pot_top_frac`·f(bottom) |
+       | top of the upper wall | the atmospheric hump of f just above its minimum | f_a |
+       | two pot corners | `pot_inset` inside the walls | f_min |
+       | bottom of the lower wall | where f climbs back to f_a | f_a |
+       | bottom | bottom of the model | f(bottom) |
+
+       Applied to t45g50m00 itself, this reproduces its real mesh: dy/dx top 0.57 vs 0.54, pot 0.26 vs 0.28,
+       bottom 1.49 vs 1.35, the same pot position, neighbour ratio 1.033 vs 1.031.
+     - `interactive`: opens `mesh_tool.py` (Qt window) starting from the automatic nodes. You drag, add and
+       delete nodes on f and see dy/dx, the limits and the reference mesh live. When the window closes, the
+       mesh shown is used. Without a Qt display it falls back to `pot`.
+     - `file`: reuse a design saved earlier (`--mesh_file output/<sim>/mesh_design.npz`).
+     - Every designed run writes `mesh_inputs.npz` (guide function) and `mesh_design.npz` (nodes + ym) to the
+       output folder. The tool can be run on its own without rerunning the pipeline:
+       `conda run --no-capture-output -n condaenv python mesh_tool.py output/t40g50m00/mesh_inputs.npz`, then Save, then
+       `--mesh file`.
+   - `yixiao`: Yixiao's `make_new_ym` applied to the scaled mesh, as in his `refine_depth`. Its arguments are
+     the `yx_*` parameters; None means its own fits. A bottom mismatch of less than one cell is stretched away.
+   - `homologous`: the reference mesh mapped through the dy ratio (same points per log τ). Used by the identity test.
+   - `uniform`: equidistant.
+6. **3D cube** (`cube.py`, `mode`):
+   - `uniform`: the mean model on the mesh, momenta 0, and a spatially correlated T perturbation (`noise_*`:
+     50 K rms, Gaussian envelope around log τ = 0). e is recomputed at fixed ρ.
+   - `scaled3D`: reference snapshot `ref_snap_cube`, layer by layer: ln ρ + ln R_ρ, ln e + ln R_e, momenta
+     × R_ρ × the sound-speed ratio, then interpolated to the new mesh. T is taken from the EOS.
+7. **Namelist** (`namelist.py`): a copy of the reference `input.txt` with these changed:
+   - file names, mx/my/mz, sx/sy/sz, meshfile, rbot/ebot (+ the sbot comment), gy
+   - tsnap, tscr and t_bdry, scaled by the ratio of H_P/c_s at τ = 1
+   - iread/iwrite = 0
+
+## Files
+| file | contents |
+|---|---|
+| `config.py` | `Config` dataclass (all parameters), `identity_test_config` |
+| `run_new_model.py` | driver and CLI |
+| `eos.py` | EOS wrapper around two `CEOStab` instances (rhoe, rhot): P, T, α, Γ1, ∇_ad, inversions; unit constants |
+| `reference.py` | reference mean, mesh, header values |
+| `marcs.py` | MARCS models and their T ratio |
+| `mean_model.py` | 1D models, differential scaling, rbot/ebot, time-scale ratio |
+| `mesh.py` | horizontal size, vertical mesh modes, ghost zones |
+| `mesh_design.py` | guide function (inputs from the scaled model or the reference), node curve, stretch, automatic nodes, checks |
+| `mesh_tool.py` | interactive Qt mesh tool (also standalone on a `mesh_inputs.npz`) |
+| `cube.py` | 3D cube (`uniform`, `scaled3D`) |
+| `namelist.py` | edit the reference namelist |
+| `diagnostics.py` | `report.txt` checks and `diagnostics.pdf` |
+| `marcs_models/` | the 1D MARCS models A and B (`t45g50m00_marcs.mod`, `t40g50m00_marcs.mod`) |
+| `read_marcs_mod.py` | MARCS `.mod` reader (copied from pystagger) |
+| `make_new_ym_Lv1.py`, `smooth_boxcar_Lv0.py`, `append_ghost_Lv0.py` | Yixiao Zhou's mesh routines, copied unchanged (mesh mode `yixiao` only) |
+
+Shared routines of this repository: `python/stagger/` (`read_stagger`, `read_hav`, `write_stagger`) and
+`python/EOS/CEOStab.py`; EOS tables from `convec_tables/`.
+
+Credits: the scaling plan and the `yixiao` mesh mode follow Yixiao Zhou's pipeline; the mesh method follows
+Magic et al. (2013) and the IDL routines `make_ym.pro` (Z. Magic) and `make_ym_manual.pro` / `optim_depth_manual.pro`
+(R. Collet).
+
+## Output (`output/<new_sim>/`, or `--out`)
+- `<sim><ver>.scr`, `.msh`, `.dx`: initial snapshot and mesh
+- `mesh_inputs.npz`, `mesh_design.npz`: guide function, and the mesh nodes and ym (designed mesh modes)
+- `input.txt`: namelist (the sbot comment is below ebot)
+- `mean_model.npz`: scaled mean model, ratios, and the 1D models A and B
+- `report.txt`: config, table-range checks, extent, rbot/ebot/s_bot versus the neighbouring grid models
+  (`.hav` headers in `full_grid/`), mesh dy/dx
+- `diagnostics.pdf`:
+  1. T(log τ) of MARCS and 3D
+  2. T(y)
+  3. ρ and P(log τ)
+  4. applied ratios versus the MARCS ratios
+  5. ∇ versus ∇_ad
+  6. mesh dy/dx (reference, homologous, new) with the guide function and nodes
+  7. T slice at τ = 1
+
+Copy the files to `runs_stagger/<new_sim>/` yourself to run them. Nothing is written there.
+
+## Tests
+- `--identity --mode scaled3D` (homologous mesh, A = B): the cube equals snapshot 00499 to ≤ 4e-7 in ρ, e
+  and p, and 2.5e-6 in T; the mesh matches to 5e-6; rbot/ebot = 1030.19/6796.12 (reference namelist
+  1030.17/6796.00).
+
+## Known caveats (t40g50m00, December 2026)
+- **s_bot** = −1.827e8 erg/g/K, while the estimate from neighbouring models (t40g45 + t45g50 − t45g45) is −1.668e8.
+  The new model may be too cool at the bottom, giving a Teff below 4000 K.
+- **Kink at `logtau_match`**: the reference is still superadiabatic at log τ = 2, so the slope of the applied
+  ρ ratio changes at the match point. Sensitivity: match 0.5–2.0 gives s_bot −1.88 to −1.81e8 and
+  ebot 7615–7768. There is no blending yet: test-run first.
+- **Upper atmosphere**: the applied ρ ratio at log τ = −5 is 0.49, against 0.81 in MARCS. The ratio there comes
+  from Stagger's opacities, not from MARCS.
+- **Designed mesh for t40** (pot, no dy/dx cap): top 0.71, pot 0.25, bottom 1.92, largest neighbour step 6.2%. t40 is deeper per grid
+  point than t45 (138 dx vs 125 dx over 230 points), so its bottom is coarser than the reference (1.35).
+- **`yixiao` mesh**: with its own fits the top has dy/dx ≈ 2.3. The `test_run_scale` settings
+  (tau_limit=3000, slope_in=0.0172) overshoot the bottom by 0.13 Mm.
+- Only snapshot 00499 is used. Add more to `ref_snaps` when they are available.

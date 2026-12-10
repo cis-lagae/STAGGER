@@ -14,6 +14,9 @@ Instructions on how to use the data: [INSTRUCTIONS](INSTRUCTIONS.md)
 Overview of all the available models: [GRID_STATUS](GRID_STATUS.md). This overview file contains information on the target and emergent temperature (+ error), surface gravity, metallicity, horizontal and vertical extend in units of Mm (10<sup>9</sup> m), if the model is relaxed/finished, if the model is new, if the model has peculiar outer layers (see paper Section 3.2) and general comments. 
 Note! If Teff_real is zero, the model is not yet processed to be in the public grid.
 
+To create the initial snapshot, mesh and namelist of a new 3D model by scaling a relaxed grid model:
+[initialising_new_models](initialising_new_models/README.md).
+
 
 
 Written and maintained by Cis Lagae, University of Warwick (UK).
