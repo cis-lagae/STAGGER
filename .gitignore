@@ -1,0 +1,14 @@
+# Python byte code
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Large model data, distributed separately
+*.zip
+giants/
+dwarfs/
+
+# Pipeline outputs (snapshots, meshes, designs)
+initialising_new_models/output/
+*.scr
+*.npz
