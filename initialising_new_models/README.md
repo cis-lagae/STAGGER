@@ -21,6 +21,8 @@ without extrapolating the MARCS models below log τ = 2.
   For other models, add the MARCS models (from the MARCS website) and set the paths in `config.py`.
 
 ## Quick start
+Below four different options to run the initialisation tool are shown. The best practice go-to option is the first, which requires the user to have PyGt5 installed to use the interactive mesh tool. If not available, the flag --mesh pot uses an alternative automated method to create the non-uniform vertical mesh. Other options are explained below.
+
 ```bash
 cd initialising_new_models
 conda run -n condaenv python run_new_model.py --mode scaled3D             # t45g50m00 -> t40g50m00 (opens the interactive mesh tool)
