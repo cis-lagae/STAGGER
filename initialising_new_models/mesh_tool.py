@@ -74,6 +74,8 @@ class MeshTool:
         ax1.plot(y, f, 'k.', ms=2, label='f raw')
         ax1.plot(y, fs, 'g-', lw=1, label='f smoothed')
         for lt, c in ((0.0, 'b'), (inp['logtau_match'], 'c')):
+            if not np.isfinite(lt):                 # no match depth (relaxed snapshot, snapshot_tools.py)
+                continue
             for ax in (ax1, ax2):
                 ax.axvline(np.interp(lt, inp['logtau'], y), color=c, ls=':', lw=0.8)
         self.curve, = ax1.plot([], [], 'r-', lw=1.5, label='node curve')

@@ -116,6 +116,9 @@ A run takes about 20 s and writes about 330 MB.
 | `marcs_models/` | the 1D MARCS models A and B (`t45g50m00_marcs.mod`, `t40g50m00_marcs.mod`) |
 | `read_marcs_mod.py` | MARCS `.mod` reader (copied from pystagger) |
 | `make_new_ym_Lv1.py`, `smooth_boxcar_Lv0.py`, `append_ghost_Lv0.py` | Yixiao Zhou's mesh routines, copied unchanged (mesh mode `yixiao` only) |
+| `remesh_model.py` | new mesh for a relaxing model, written as version ver+1 (see below) |
+| `trim_top.py` | trim top layers of a relaxing model, re-mesh, write version ver+1 (see below) |
+| `snapshot_tools.py` | shared code of the two: read, mean structure, guide inputs, mesh, PCHIP interpolation, write, checks |
 
 Shared routines of this repository: `python/stagger/` (`read_stagger`, `read_hav`, `write_stagger`) and
 `python/EOS/CEOStab.py`; EOS tables from `convec_tables/`.
@@ -146,6 +149,45 @@ Copy the files to `runs_stagger/<new_sim>/` yourself to run them. Nothing is wri
 - `--identity --mode scaled3D` (homologous mesh, A = B): the cube equals snapshot 00499 to ≤ 4e-7 in ρ, e
   and p, and 2.5e-6 in T; the mesh matches to 5e-6; rbot/ebot = 1030.19/6796.12 (reference namelist
   1030.17/6796.00).
+
+## Continuing a relaxing model: re-mesh and trim
+While a new model relaxes, the photosphere can move (the pot of fine cells should follow it), and the
+top can turn out to be too high. Two scripts read a snapshot of version `ver` and write version `ver+1`
+(`00` → `01`) with the same number of points (240 = 230 physical + 2 × 5 ghost zones):
+```bash
+python remesh_model.py t40g50m00 00 --snap 71      # new mesh, same extent
+python trim_top.py     t40g50m00 00 --snap 71      # remove top layers, then new mesh
+```
+- **Input**: `$STAGGER_RUNS/<sim>/V<int(ver)>/` (or `--path`), which must hold `<sim><ver>.msh`, `input.txt`
+  and the snapshot. That is `<sim><ver>_<NNNNN>.dat` for `--snap N`, `<sim><ver>.scr` for `--snap scr`, or any
+  single HD snapshot with `--file`. Copy the snapshot from the cluster first.
+- **Output**: `$STAGGER_RUNS/<sim>/V<int(ver)+1>/` (or `--out`). Existing files are never overwritten.
+  - `<sim><ver+1>.scr`, `.msh` and `.dx`.
+  - `input.txt`: a copy of the old one with new `from`/`file`/`meshfile`, `sy`, and a comment naming the source.
+    rbot/ebot and the time scales are unchanged.
+  - links to `EOSrhoe.tab`/`kaprhoT.tab` of the old run.
+  - `mesh_inputs.npz` and `mesh_design.npz`.
+  - `remesh_report.txt` and `remesh_check.png`: old vs new ⟨T⟩, ⟨e⟩ and dy/dx, and the change in mass and energy.
+- **Mesh**: `--mesh interactive` (default; Qt tool, falls back to `pot`), `pot` or `file --mesh_file <npz>`.
+  - The guide function is computed from the snapshot itself.
+  - The tool's dy/dx panel shows the old mesh in blue, so you can move the pot to the current ⟨τ⟩ = 1 (blue dotted line).
+  - The tool starts from the automatic nodes; the top node is placed by hand.
+- **Trim**: `trim_top.py` prints the layers from the top to ⟨log τ⟩ = +1 (`--table_to`): index, y, ⟨log τ⟩,
+  ⟨T⟩, ⟨ee⟩ and dy/dx, with the photosphere and the start of the pot marked.
+  - It asks for the number of layers to trim (`--ntrim` gives a first guess) and shows old and trimmed ⟨T⟩ and ⟨e⟩ against y and ⟨log τ⟩.
+    Without a display, the figure is saved as `trim_preview.png` in the output folder.
+  - Then `[y]` confirms, `[n]` asks for another number, `[q]` quits without writing anything.
+  - The new mesh spans the old y of layer N down to the old bottom.
+- **Interpolation**: PCHIP in y, which is shape-preserving and exact at the old points.
+  - ln ρ, ln ee, ln T, px and pz go from ym to ym; py goes from ymdn to ymdn.
+  - The ghost zones are copies of the edge layers.
+  - New ghost spacing = the old ghost offsets, scaled by the ratio of the edge cells.
+- **Running**: run in the activated env (`python ...`), or with `conda run --no-capture-output`. The trim dialogue
+  needs the terminal: plain `conda run` does not pass input through.
+- **Tests** (t45g50m00 snapshot 00499):
+  - re-mesh onto its own mesh (`--mesh file`): the snapshot is reproduced to 2e-6, and sy and the mesh are identical;
+  - trimming 15 layers with the `pot` mesh changes mass and energy by 4e-6 and 7e-6, and ⟨T⟩ by ≤ 2e-4.
+- **Limits**: HD snapshots only, one snapshot per file.
 
 ## Known caveats (t40g50m00, December 2026)
 - **s_bot** = −1.827e8 erg/g/K, while the estimate from neighbouring models (t40g45 + t45g50 − t45g45) is −1.668e8.
