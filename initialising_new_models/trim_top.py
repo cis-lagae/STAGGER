@@ -31,7 +31,7 @@ def print_table(st, dx, table_to):
     fine = np.where(dy < 1.05 * dy.min())[0]
     j_phot = int(np.argmin(np.abs(lt)))
     j_end = int(np.searchsorted(lt, table_to)) if lt[-1] > table_to else len(y) - 1
-    print(f"\n{'j':>4} {'y [Mm]':>9} {'<log tau>':>9} {'<T> [K]':>9} {'<ee>':>8} {'dy/dx':>6}")
+    print(f"\n{'j':>4} {'y [Mm]':>9} {'<log tau>':>9} {'log tau_max':>11} {'<T> [K]':>9} {'<ee>':>8} {'dy/dx':>6}")
     for j in range(j_end + 1):
         mark = []
         if j == j_phot:
@@ -41,7 +41,7 @@ def print_table(st, dx, table_to):
         if len(fine) and j == fine[-1]:
             mark.append('<- pot ends')
         d = f'{dy[j] / dx:6.3f}' if j < len(dy) else ''
-        print(f"{j:4d} {y[j]:9.4f} {lt[j]:9.3f} {st['T'][j]:9.1f} {st['ee'][j]:8.4f} {d} {' '.join(mark)}")
+        print(f"{j:4d} {y[j]:9.4f} {lt[j]:9.3f} {st['logtau_max'][j]:11.3f} {st['T'][j]:9.1f} {st['ee'][j]:8.4f} {d} {' '.join(mark)}")
     print(f'({len(y)} physical layers; j = number of layers to trim to make layer j the new top)\n')
 
 

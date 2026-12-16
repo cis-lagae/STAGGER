@@ -2,9 +2,9 @@
 Create the initial snapshot, mesh, .dx and namelist of a new Stagger model by scaling a
 relaxed reference model (see README.md).
 
-    python run_new_model.py                 # t45g50m00 -> t40g50m00, defaults in config.py (mesh: Qt tool)
+    python run_new_model.py                 # ref_sim -> new_sim, defaults in config.py (mesh: Qt tool)
     python run_new_model.py --mesh pot      # automatic mesh, no window
-    python run_new_model.py --identity      # t45g50m00 -> t45g50m00, must reproduce the reference
+    python run_new_model.py --identity      # ref_sim -> ref_sim, must reproduce the reference
     python run_new_model.py --mode scaled3D --mesh yixiao --match 1.5 --out output/test
 """
 import os, sys, json, argparse

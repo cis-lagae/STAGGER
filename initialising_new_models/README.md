@@ -15,8 +15,10 @@ without extrapolating the MARCS models below log τ = 2.
   ```
 - A relaxed reference 3D run (`.msh`, `.dx`, `.scr`/`.dat`, `.hav`, `input.txt`) in `$STAGGER_RUNS/<ref_sim>/`.
   Set `STAGGER_RUNS` to the folder holding your runs, or pass `--ref_path`. Without it, `../../runs_stagger` is used.
-- Optional: `STAGGER_GRID` points to the full grid. Only the `.hav` headers of three neighbouring models are
-  read, for the s_bot check in `report.txt`; the check is skipped if they are missing.
+- `grid_sbot.csv`: rbot, ebot and s_bot (EOS entropy of the inflow at the bottom) of the STAGGER grid models,
+  from their namelists. Used for the s_bot/rbot check in `report.txt`: a plane through the grid models of the
+  target's [Fe/H] within 1.5 grid steps (500 K, 0.5 dex). The target itself, if in the grid, is listed but not
+  used (it may not be relaxed). Another table can be set with `STAGGER_SBOT_TABLE`; without one the check is skipped.
 - The EOS tables come from `<repo>/convec_tables/`; the two MARCS models are in `marcs_models/`.
   For other models, add the MARCS models (from the MARCS website) and set the paths in `config.py`.
 
@@ -27,7 +29,7 @@ Below four different options to run the initialisation tool are shown. The best 
 cd initialising_new_models
 conda run -n condaenv python run_new_model.py --mode scaled3D             # t45g50m00 -> t40g50m00 (opens the interactive mesh tool)
 conda run -n condaenv python run_new_model.py --mode scaled3D --mesh pot  # same, automatic mesh, no window
-conda run -n condaenv python run_new_model.py --identity --mode scaled3D  # t45 -> t45: must reproduce the reference
+conda run -n condaenv python run_new_model.py --identity --mode scaled3D  # reference -> reference: must reproduce it
 conda run -n condaenv python run_new_model.py --mesh yixiao --match 1.5 --out output/test
 ```
 CLI options: `--mode {uniform,scaled3D}`, `--mesh {interactive,pot,file,yixiao,homologous,uniform}`,
@@ -76,8 +78,9 @@ A run takes about 20 s and writes about 330 MB.
 
        Applied to t45g50m00 itself, this reproduces its real mesh: dy/dx top 0.57 vs 0.54, pot 0.26 vs 0.28,
        bottom 1.49 vs 1.35, the same pot position, neighbour ratio 1.033 vs 1.031.
-     - `interactive`: opens `mesh_tool.py` (Qt window) starting from the automatic nodes. You drag, add and
-       delete nodes on f and see dy/dx, the limits and the reference mesh live. When the window closes, the
+     - `interactive`: opens `mesh_tool.py` (Qt window) with only the top and bottom node (on the smoothed f).
+       You add the other nodes yourself by right-clicking (e.g. the four of the `pot` table), drag and delete
+       them, and see dy/dx, the limits and the reference mesh live. Reset goes back to the two end nodes. When the window closes, the
        mesh shown is used. Without a Qt display it falls back to `pot`.
      - `file`: reuse a design saved earlier (`--mesh_file output/<sim>/mesh_design.npz`).
      - Every designed run writes `mesh_inputs.npz` (guide function) and `mesh_design.npz` (nodes + ym) to the
@@ -97,6 +100,9 @@ A run takes about 20 s and writes about 330 MB.
    - file names, mx/my/mz, sx/sy/sz, meshfile, rbot/ebot (+ the sbot comment), gy
    - tsnap, tscr and t_bdry, scaled by the ratio of H_P/c_s at τ = 1
    - iread/iwrite = 0
+
+   Both layouts are read: one key per line, or a whole group on one line (older runs). Text after `!` is
+   ignored. tscr is optional (older namelists use nscr, a step count, left unchanged).
 
 ## Files
 | file | contents |
@@ -132,8 +138,8 @@ Magic et al. (2013) and the IDL routines `make_ym.pro` (Z. Magic) and `make_ym_m
 - `mesh_inputs.npz`, `mesh_design.npz`: guide function, and the mesh nodes and ym (designed mesh modes)
 - `input.txt`: namelist (the sbot comment is below ebot)
 - `mean_model.npz`: scaled mean model, ratios, and the 1D models A and B
-- `report.txt`: config, table-range checks, extent, rbot/ebot/s_bot versus the neighbouring grid models
-  (`.hav` headers in `full_grid/`), mesh dy/dx
+- `report.txt`: config, table-range checks, extent, rbot/ebot/s_bot versus the estimate from the grid models
+  (`grid_sbot.csv`), mesh dy/dx
 - `diagnostics.pdf`:
   1. T(log τ) of MARCS and 3D
   2. T(y)
@@ -146,7 +152,7 @@ Magic et al. (2013) and the IDL routines `make_ym.pro` (Z. Magic) and `make_ym_m
 Copy the files to `runs_stagger/<new_sim>/` yourself to run them. Nothing is written there.
 
 ## Tests
-- `--identity --mode scaled3D` (homologous mesh, A = B): the cube equals snapshot 00499 to ≤ 4e-7 in ρ, e
+- `--identity --mode scaled3D` (homologous mesh, A = B; target = `ref_sim`). For t45g50m00: the cube equals snapshot 00499 to ≤ 4e-7 in ρ, e
   and p, and 2.5e-6 in T; the mesh matches to 5e-6; rbot/ebot = 1030.19/6796.12 (reference namelist
   1030.17/6796.00).
 
@@ -173,7 +179,8 @@ python trim_top.py     t40g50m00 00 --snap 71      # remove top layers, then new
   - The tool's dy/dx panel shows the old mesh in blue, so you can move the pot to the current ⟨τ⟩ = 1 (blue dotted line).
   - The tool starts from the automatic nodes; the top node is placed by hand.
 - **Trim**: `trim_top.py` prints the layers from the top to ⟨log τ⟩ = +1 (`--table_to`): index, y, ⟨log τ⟩,
-  ⟨T⟩, ⟨ee⟩ and dy/dx, with the photosphere and the start of the pot marked.
+  log of the largest τ_Ross in the layer (τ per column, as for the mean), ⟨T⟩, ⟨ee⟩ and dy/dx, with the
+  photosphere and the start of the pot marked.
   - It asks for the number of layers to trim (`--ntrim` gives a first guess) and shows old and trimmed ⟨T⟩ and ⟨e⟩ against y and ⟨log τ⟩.
     Without a display, the figure is saved as `trim_preview.png` in the output folder.
   - Then `[y]` confirms, `[n]` asks for another number, `[q]` quits without writing anything.

@@ -18,6 +18,7 @@ from scipy.interpolate import interp1d, PchipInterpolator
 from eos import UUR, UUL, UUE, UUP, UUG
 
 LN10 = np.log(10.0)
+G_SUN = 2.74e4                                            # [cm/s^2]
 
 
 def build_1d(T_of_logtau, eos, g, logtau_top, logtau_match, logtau_bot, lnr_guess=-20.0):
@@ -69,9 +70,15 @@ def build_1d(T_of_logtau, eos, g, logtau_top, logtau_match, logtau_bot, lnr_gues
         return np.log10(s[2]) - logtau_bot
     reach_bottom.terminal = True
 
+    # depths scale with the pressure scale height ~ 1/g: span and step grow for giants (unchanged for
+    # log g >= solar); the event at logtau_bot ends the integration
+    scale = max(1.0, G_SUN / g)
     s0 = [lnr_1[-1], np.exp(lne_1[-1]), np.exp(x1)]
-    z2 = solve_ivp(rhs2, (y_1[-1], y_1[-1] + 1e10), s0, rtol=1e-10, atol=[1e-12, 1e-2, 1e-6],
-                   events=reach_bottom, dense_output=True, max_step=2e5)
+    z2 = solve_ivp(rhs2, (y_1[-1], y_1[-1] + 1e11 * scale), s0, rtol=1e-10, atol=[1e-12, 1e-2, 1e-6],
+                   events=reach_bottom, dense_output=True, max_step=2e5 * scale)
+    if z2.status != 1:
+        raise RuntimeError(f'1D adiabat (g = {g:.4g}) stopped at log tau {np.log10(z2.y[2, -1]):.4f} before '
+                           f'logtau_bot {logtau_bot:.4f} (solver: {z2.message})')
     y_2 = np.linspace(y_1[-1], z2.t[-1], 2000)[1:]
     lnr_2, e_2, tau_2 = z2.sol(y_2)
     lne_2 = np.log(e_2)

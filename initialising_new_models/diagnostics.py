@@ -1,27 +1,41 @@
 """
 Checks and figures for the new initial model.
 """
-import os, io, contextlib
+import os, io, re, csv, contextlib
 import numpy as np
 from eos import UUR, UUE, UUP
 from mesh import mesh_summary, NG
-from config import REPO
 
-# neighbouring grid models: (label, .hav file); only the 19-line header is read.
-# Grid folder: $STAGGER_GRID if set, else ../../full_grid; the check is skipped if the files are missing.
-GRID = os.environ.get('STAGGER_GRID', os.path.normpath(os.path.join(REPO, '..', 'full_grid')))
-NEIGHBOURS = {'t45g50m00': f'{GRID}/t45g50m00_new/t45g50m0005_00473.hav',
-              't45g45m00': f'{GRID}/t45g45m00_new/t45g45m0005_00324.hav',
-              't40g45m00': f'{GRID}/t40g45m00/t40g45m0005_00574.hav'}
+NAME = re.compile(r't(\d+)g(\d+)([mp])(\d+)')
 
 
-def hav_header(path):
-    out = {}
-    with open(path) as f:
-        for line in list(f)[1:18]:
-            k, v = line.split('=')
-            out[k.strip()] = float(v.strip().rstrip(','))
-    return out
+def grid_estimate(table, sim, teff, logg, max_dist=1.5):
+    """
+    s_bot and ln rbot at (teff, logg) from the grid models of the same [Fe/H] as `sim` (from its
+    name), within max_dist grid steps (500 K, 0.5 dex): a plane through them (least squares).
+    The grid model `sim` itself is left out (it may not be relaxed) and returned separately.
+    Entropy zero point: the EOSrhoe table of that [Fe/H] (as written by grid_sbot.py).
+    """
+    m = NAME.match(sim)
+    feh = (-1 if m.group(3) == 'm' else 1) * float(m.group(4)) / 10
+    rows = [r for r in csv.DictReader(open(table)) if abs(float(r['feh']) - feh) < 1e-6]
+    own = [r for r in rows if r['model'].replace('_new', '') == sim]
+    near = []
+    for r in rows:
+        if r in own:
+            continue
+        d = np.hypot((float(r['teff']) - teff) / 500.0, (float(r['logg']) - logg) / 0.5)
+        if d <= max_dist:
+            near.append((d, r))
+    near = [r for _, r in sorted(near, key=lambda x: x[0])]
+    if len(near) < 3:
+        raise ValueError(f'only {len(near)} grid models of [Fe/H] = {feh:+.1f} within {max_dist} grid steps')
+    A = np.array([[1.0, (float(r['teff']) - teff) / 500.0, (float(r['logg']) - logg) / 0.5] for r in near])
+    if np.linalg.matrix_rank(A) < 3:
+        raise ValueError('grid neighbours on one line: no plane')
+    s = np.linalg.lstsq(A, [float(r['sbot']) for r in near], rcond=None)[0][0]
+    lnr = np.linalg.lstsq(A, [np.log(float(r['rbot'])) for r in near], rcond=None)[0][0]
+    return dict(feh=feh, sbot=s, rbot=np.exp(lnr), near=near, own=own[0] if own else None)
 
 
 def entropy(eos, rho_sim, ee_sim):
@@ -47,15 +61,19 @@ def checks(ref, new, mesh, cube, rbot, ebot, sbot, sx, eos, cfg, mesh_info=None)
     p(f"rbot = {rbot:.2f}, ebot = {ebot:.2f} (ee_bot = {ebot / rbot:.4f})  [reference: "
       f"rbot = {np.exp(ref['lnrbot']):.2f}, ebot = {np.exp(ref['lnrbot']) * ref['eebot']:.2f}]")
 
-    # bottom entropy vs an estimate from neighbouring grid models
+    # bottom entropy and density vs an estimate from the grid models around the target
     try:
-        s = {k: entropy(eos, np.exp(h['lnrbot']), h['eebot'])[0]
-             for k, h in ((k, hav_header(v)) for k, v in NEIGHBOURS.items())}
-        s_est = s['t40g45m00'] + (s['t45g50m00'] - s['t45g45m00'])
-        p(f"s_bot [1e8 erg/g/K]: new {sbot/1e8:.4f}; estimate t40g45 + (t45g50 - t45g45) = {s_est/1e8:.4f};"
-          f" neighbours {', '.join(f'{k} {v/1e8:.4f}' for k, v in s.items())}")
-    except (OSError, KeyError) as err:
-        p(f"s_bot [1e8 erg/g/K]: new {sbot/1e8:.4f} (neighbour check skipped: {err})")
+        g = grid_estimate(cfg.sbot_table, cfg.new_sim, cfg.new_teff, cfg.new_logg)
+        p(f"s_bot [1e8 erg/g/K]: new {sbot/1e8:.4f}; grid estimate {g['sbot']/1e8:.4f}  "
+          f"(rbot: new {rbot:.4g}, grid estimate {g['rbot']:.4g}); plane through {len(g['near'])} models of "
+          f"[Fe/H] = {g['feh']:+.1f}, entropy zero point of the EOSrhoe table of that [Fe/H]")
+        p("  neighbours (s_bot/1e8, rbot): " + ', '.join(
+            f"{r['model']} {float(r['sbot'])/1e8:.3f} {float(r['rbot']):.4g}" for r in g['near']))
+        if g['own'] is not None:
+            p(f"  grid model {g['own']['model']} itself (not used, may not be relaxed): s_bot "
+              f"{float(g['own']['sbot'])/1e8:.4f}, rbot {float(g['own']['rbot']):.4g}")
+    except (OSError, ValueError, AttributeError) as err:
+        p(f"s_bot [1e8 erg/g/K]: new {sbot/1e8:.4f} (grid check skipped: {err})")
 
     # mesh
     for lab, ym, dx in (('ref', ref['mesh']['ym'], ref['sx'] / np.size(ref['mesh']['xm'])),

@@ -95,14 +95,23 @@ def mean_structure(mesh, data, eos):
         lna[:, j, :] = eos.lnalpha(lnr, lne).reshape(nx, nz)
         P[j] = np.exp(eos.lnP(lnr, lne)).mean() / UUP
     w = np.abs(np.gradient(lna, y, axis=1)).max(axis=(0, 2))
-    alpha = np.exp(lna).mean(axis=(0, 2)) * UUL
+    a3 = np.exp(lna) * UUL                                   # alpha_Ross [1/Mm] per cell
     del lna
+    alpha = a3.mean(axis=(0, 2))
+    # tau_Ross per column (same top term as for the mean), its maximum over x, z in every layer
+    dy0 = y[1] - y[0]
+    r = a3[:, 1, :] / a3[:, 0, :]
+    H = np.where(r > 1, dy0 / np.log(np.where(r > 1, r, 2.0)), dy0)
+    tau3 = cumulative_trapezoid(a3, y, axis=1, initial=0.0) + (a3[:, 0, :] * H)[:, None, :]
+    logtau_max = np.log10(tau3.max(axis=(0, 2)))
+    del a3, tau3
     H = (y[1] - y[0]) / np.log(alpha[1] / alpha[0]) if alpha[1] > alpha[0] else y[1] - y[0]
     tau = alpha[0] * H + np.concatenate([[0.0], cumulative_trapezoid(alpha, y)])
     m = lambda a: a[:, ph, :].astype(float).mean(axis=(0, 2))
     T = m(data['tt'])
     out = {'y': y, 'T': T, 'ee': (data['e'][:, ph, :] / data['rho'][:, ph, :]).astype(float).mean(axis=(0, 2)),
            'rho': m(data['rho']), 'e': m(data['e']), 'P': P, 'alpha': alpha, 'logtau': np.log10(tau),
+           'logtau_max': logtau_max,
            'w': w, 'nabla': np.gradient(np.log(T), np.log(P))}
     return out
 
@@ -151,8 +160,7 @@ def new_vertical_mesh(inp, mode, out_dir, mesh_file=None, cfg=None):
     else:
         if mode == 'interactive':
             if mesh_tool.qt_available():
-                ym, info = mesh_tool.run_tool(inp, out=os.path.join(out_dir, 'mesh_design.npz'),
-                                              top_frac=cfg.pot_top_frac, inset=cfg.pot_inset, **kw)
+                ym, info = mesh_tool.run_tool(inp, out=os.path.join(out_dir, 'mesh_design.npz'), **kw)
             else:
                 print("no Qt display: mesh mode 'interactive' falls back to 'pot' (automatic)")
                 mode = 'pot'

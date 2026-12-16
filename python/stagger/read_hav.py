@@ -60,7 +60,7 @@ def get_hav(sim, ver, nsnap, path=os.getcwd(), MHD=False):
 
     while count_header < 19 + ym*Nblock:
         header = data[count_header].split()
-        data_columns = pd.read_csv(hav_file, skiprows= count_data, delim_whitespace=True,engine='python', names=header, nrows=ym)
+        data_columns = pd.read_csv(hav_file, skiprows= count_data, sep=r'\s+',engine='python', names=header, nrows=ym)
 
         pd.set_option('display.float_format', '{:.5g}'.format)
         for i in range(len(header)):

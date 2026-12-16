@@ -30,8 +30,9 @@ def load_reference(cfg):
     ref = {k: np.mean(acc[k], axis=0) for k in acc}
     if int(ref['nghost']) != NG:
         raise ValueError(f"expected {NG} ghost zones, .hav says {ref['nghost']}")
-    if not np.allclose(ref['ym'], mesh['ym'], atol=1e-5):
-        raise ValueError('.hav ym does not match the mesh')
+
+    # Using the mesh from the *msh file as the true mesh, they can differ up to 1e-2.
+    ref['ym'] = np.asarray(mesh['ym'], dtype=float)
 
     phys = slice(NG, len(ref['ym']) - NG)
     for k in keys:

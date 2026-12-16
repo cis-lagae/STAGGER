@@ -96,8 +96,7 @@ def designed_mesh(new, cfg, dx, ref, layers, eos):
     elif mode == 'interactive':
         import mesh_tool
         if mesh_tool.qt_available():
-            ym, info = mesh_tool.run_tool(inp, out=os.path.join(cfg.out_dir, 'mesh_design.npz'),
-                                          top_frac=cfg.pot_top_frac, inset=cfg.pot_inset, **kw)
+            ym, info = mesh_tool.run_tool(inp, out=os.path.join(cfg.out_dir, 'mesh_design.npz'), **kw)
         else:
             print("no Qt display: mesh mode 'interactive' falls back to 'pot' (automatic)")
             mode = 'pot'

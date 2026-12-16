@@ -103,8 +103,8 @@ def node_curve(yn, fn, soft=0.01):
     pad = 5 * soft
     yy = np.linspace(yn[0] - pad, yn[-1] + pad, 4001)
     ff = np.interp(yy, yn, fn)
-    s0 = (fn[1] - fn[0]) / (yn[1] - yn[0])
-    s1 = (fn[-1] - fn[-2]) / (yn[-1] - yn[-2])
+    slope = lambda a, b: (fn[b] - fn[a]) / (yn[b] - yn[a]) if yn[b] > yn[a] else 0.0   # 0: nodes stacked on an end
+    s0, s1 = slope(0, 1), slope(-2, -1)
     ff = np.where(yy < yn[0], fn[0] + s0 * (yy - yn[0]), ff)
     ff = np.where(yy > yn[-1], fn[-1] + s1 * (yy - yn[-1]), ff)
     if soft > 0:
@@ -191,9 +191,25 @@ def auto_nodes(inp, top_frac=0.4, inset=0.1, median=9, boxcar=15):
     d = inset * (y[jb] - y[ja])
     yn = [y[0], y[ja], y[ja] + d, y[jb] - d, y[jb], y[-1]]
     fn = [max(top_frac * fs[-1], f_a), f_a, f_min, f_min, f_a, fs[-1]]
-    if ja == 0:                                 # no hump: drop the top node
-        yn, fn = yn[1:], fn[1:]
-    return np.array(yn), np.array(fn)
+    return merge_edge_nodes(np.array(yn), np.array(fn), 2 * (y[-1] - y[0]) / (len(y) - 1))
+
+
+def merge_edge_nodes(yn, fn, min_dy):
+    """
+    Merge interior nodes closer than min_dy to the top or bottom node into that end node, which
+    keeps its y and takes the f of the innermost merged node (so the curve inside is kept; this
+    also covers 'no hump': the top node is replaced by y_a). Coincident interior nodes (vertical
+    pot walls at inset 0) are left alone.
+    """
+    yn, fn = np.array(yn, float), np.array(fn, float)
+    top = [i for i in range(1, len(yn) - 1) if yn[i] - yn[0] < min_dy]
+    bot = [i for i in range(1, len(yn) - 1) if yn[-1] - yn[i] < min_dy and i not in top]
+    if top:
+        fn[0] = fn[top[-1]]
+    if bot:
+        fn[-1] = fn[bot[0]]
+    keep = [i for i in range(len(yn)) if i not in top + bot]
+    return yn[keep], fn[keep]
 
 
 def design(inp, yn=None, fn=None, a_min=0.25, a_max=None, soft=0.01, **auto_kw):

@@ -17,27 +17,27 @@ RUNS = os.environ.get('STAGGER_RUNS', os.path.normpath(os.path.join(REPO, '..', 
 @dataclass
 class Config:
     # --- reference 3D model (A) ----------------------------------------------------------
-    ref_sim: str = 't45g50m00'
-    ref_ver: str = '05'
-    ref_path: str = os.path.join(RUNS, 't45g50m00')
-    ref_snaps: list = field(default_factory=lambda: [499])   # .hav files averaged for the mean
-    ref_snap_cube: int = 499                                  # snapshot used by mode='scaled3D'
-    ref_teff: float = 4500.0
-    ref_logg: float = 5.0
+    ref_sim: str = 't55g30m40'
+    ref_ver: str = '01'
+    ref_path: str = os.path.join(RUNS, 't55g30m40')
+    ref_snaps: list = field(default_factory=lambda: [298])   # .hav files averaged for the mean
+    ref_snap_cube: int = 298                                  # snapshot used by mode='scaled3D'
+    ref_teff: float = 5500.0
+    ref_logg: float = 3.0
 
     # --- target model (B) ----------------------------------------------------------------
-    new_sim: str = 't40g50m00'
+    new_sim: str = 't55g25m40'
     new_ver: str = '00'
-    new_teff: float = 4000.0
-    new_logg: float = 5.0
+    new_teff: float = 5500.0
+    new_logg: float = 2.5
 
     # --- 1D MARCS models (same tau_Ross grid) --------------------------------------------
-    marcs_A: str = f'{HERE}/marcs_models/t45g50m00_marcs.mod'
-    marcs_B: str = f'{HERE}/marcs_models/t40g50m00_marcs.mod'
+    marcs_A: str = f'{HERE}/marcs_models/t55g30m40_marcs.mod'
+    marcs_B: str = f'{HERE}/marcs_models/t55g25m40_marcs.mod'
 
     # --- EOS tables (same composition as the reference run) ------------------------------
-    eos_rhoe: str = f'{REPO}/convec_tables/EOSrhoe_AGSS09+0.00.tab'
-    eos_rhot: str = f'{REPO}/convec_tables/EOSrhot_AGSS09+0.00.tab'
+    eos_rhoe: str = f'{REPO}/convec_tables/EOSrhoe_AGSS09-4.00a.tab'
+    eos_rhot: str = f'{REPO}/convec_tables/EOSrhot_AGSS09-4.00a.tab'
 
     # --- method ---------------------------------------------------------------------------
     logtau_match: float = 2.0      # above: scaled T(tau) + hydrostatic eq.; below: adiabat
@@ -71,6 +71,11 @@ class Config:
     noise_sigma_cells: float = 3.0 # correlation length of the noise [grid cells]
     noise_seed: int = 400
 
+    # --- checks ---------------------------------------------------------------------------
+    # rbot, ebot, s_bot of the STAGGER grid models (from their namelists); used for the s_bot / rbot
+    # estimate in report.txt (skipped if missing). Override with $STAGGER_SBOT_TABLE.
+    sbot_table: str = os.environ.get('STAGGER_SBOT_TABLE', os.path.join(HERE, 'grid_sbot.csv'))
+
     # --- output ---------------------------------------------------------------------------
     out_dir: str = None            # None -> <HERE>/output/<new_sim>
     make_plots: bool = True
@@ -81,9 +86,11 @@ class Config:
 
 
 def identity_test_config(**kw):
-    """t45g50m00 -> t45g50m00 with identical MARCS models: must reproduce the reference."""
-    kw = {'mesh_mode': 'homologous', 'mesh_zero_tau1': False,
-          'out_dir': os.path.join(HERE, 'output', 'identity_t45g50m00'), **kw}
-    c = Config(new_sim='t45g50m00', new_ver='99', new_teff=4500.0, new_logg=5.0, **kw)
+    """Reference -> reference (target = ref_sim, ref_teff, ref_logg; marcs_B = marcs_A):
+    must reproduce the reference. Output in output/identity_<ref_sim> unless out_dir is given."""
+    c = Config(**{'mesh_mode': 'homologous', 'mesh_zero_tau1': False, **kw})
+    c.new_sim, c.new_ver, c.new_teff, c.new_logg = c.ref_sim, '99', c.ref_teff, c.ref_logg
     c.marcs_B = c.marcs_A
+    if kw.get('out_dir') is None:
+        c.out_dir = os.path.join(HERE, 'output', f'identity_{c.ref_sim}')
     return c

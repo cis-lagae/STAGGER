@@ -6,15 +6,16 @@ Interactive design of the vertical mesh (Qt window), in the spirit of make_ym_ma
 (--no-capture-output: without it conda run holds back terminal messages until the window closes)
 
 Top panel   : guide f = 1/sqrt(max_xz |d ln alpha_Ross/dy|) (dots: raw, green: smoothed) and the
-              node curve (red). Drag the red nodes; right-click on a node deletes it, right-click
-              elsewhere adds one (the end nodes stay at the top and bottom of the model).
+              node curve (red). The tool starts with only the top and bottom node (on the smoothed f);
+              right-click to add nodes (e.g. the four of make_ym.pro: top and bottom of the upper wall,
+              two pot corners), right-click on a node to delete it, drag to move it. The end nodes
+              stay at the top and bottom of the model (drag them vertically).
 Bottom panel: dy/dx of the resulting mesh (dy = a + b * curve, stretched so the points span the
               model with min dy/dx = a_min; optional cap max dy/dx = a_max, off at the slider's right end),
               the reference mesh, and the limits.
-Sliders     : corner softness, a_min (minimum dy/dx), a_max (optional cap); 'auto inset' re-places
-              the automatic nodes. The top node is placed by hand (drag it vertically).
-Buttons     : Auto (automatic nodes), Save (mesh_design.npz next to the inputs), Done (close and
-              return the current mesh to the pipeline).
+Sliders     : corner softness, a_min (minimum dy/dx), a_max (optional cap).
+Buttons     : Reset (back to the two end nodes), Save (mesh_design.npz next to the inputs), Done (close
+              and return the current mesh to the pipeline).
 The inputs file is written by the pipeline (mesh modes 'interactive' and 'pot') or by
 mesh_design.save_inputs(mesh_design.inputs_from_scaled(cfg), ...).
 """
@@ -54,14 +55,13 @@ def load_design(fname):
 class MeshTool:
     AMAX_OFF = 5.0                                  # a_max slider value meaning 'no cap'
 
-    def __init__(self, inp, out=None, a_min=0.25, a_max=None, soft=0.01, top_frac=0.4, inset=0.1, nodes=None):
+    def __init__(self, inp, out=None, a_min=0.25, a_max=None, soft=0.01, nodes=None):
         import matplotlib.pyplot as plt
         from matplotlib.widgets import Slider, Button
         self.plt, self.inp = plt, inp
         self.out = out
         self.yn, self.fn = (np.array(nodes[0], float), np.array(nodes[1], float)) if nodes is not None \
-            else md.auto_nodes(inp, top_frac=top_frac, inset=inset)
-        self.top_frac = top_frac                    # only used by Auto; then move the top node by hand
+            else self.end_nodes()
         self.drag = None
         self.result = None
 
@@ -82,7 +82,7 @@ class MeshTool:
         self.pts, = ax1.plot([], [], 'ro', ms=7, picker=True)
         ax1.set_ylabel(r'f = 1/$\sqrt{\max_{xz}|d\ln\alpha_{Ross}/dy|}$')
         ax1.legend(loc='upper left', fontsize=8)
-        ax1.set_title('drag nodes; right-click: add / delete node   (blue: <tau>=1, cyan: log tau match)', fontsize=9)
+        ax1.set_title('right-click: add / delete node; drag nodes   (blue: <tau>=1, cyan: log tau match)', fontsize=9)
 
         r = inp['ref_ym'][md.NG:-md.NG]
         ax2.plot(0.5 * (r[1:] + r[:-1]), np.diff(r) / inp['ref_dx'], 'b.', ms=2, label=f"reference {inp['ref_sim']}")
@@ -100,14 +100,12 @@ class MeshTool:
         self.s_soft = slider(0, 'soft [Mm]', 0.0, 0.05, soft)
         self.s_amin = slider(1, 'a_min (min dy/dx)', 0.15, 0.5, a_min)
         self.s_amax = slider(2, 'a_max (5 = off)', 0.8, self.AMAX_OFF, a_max or self.AMAX_OFF)
-        self.s_ins = slider(3, 'auto inset', 0.0, 0.3, inset)
         for s in (self.s_soft, self.s_amin, self.s_amax):
             s.on_changed(lambda _: self.update())
-        self.s_ins.on_changed(lambda _: self.auto())
-        self.b_auto = Button(fig.add_axes([0.75, 0.12, 0.08, 0.04]), 'Auto')
+        self.b_reset = Button(fig.add_axes([0.75, 0.12, 0.08, 0.04]), 'Reset')
         self.b_save = Button(fig.add_axes([0.75, 0.07, 0.08, 0.04]), 'Save')
         self.b_done = Button(fig.add_axes([0.85, 0.07, 0.08, 0.04]), 'Done')
-        self.b_auto.on_clicked(lambda _: self.auto())
+        self.b_reset.on_clicked(lambda _: self.reset())
         self.b_save.on_clicked(lambda _: self.save())
         self.b_done.on_clicked(lambda _: plt.close(self.fig))
         fig.canvas.mpl_connect('button_press_event', self.on_press)
@@ -158,8 +156,13 @@ class MeshTool:
             self.txt.set_color('r')
         self.fig.canvas.draw_idle()
 
-    def auto(self):
-        self.yn, self.fn = md.auto_nodes(self.inp, top_frac=self.top_frac, inset=self.s_ins.val)
+    def end_nodes(self):
+        """Start: only the top and bottom node, on the smoothed guide function."""
+        y, fs = self.inp['y'], md.guide(self.inp)[1]
+        return np.array([y[0], y[-1]]), np.array([fs[0], fs[-1]])
+
+    def reset(self):
+        self.yn, self.fn = self.end_nodes()
         self.update()
 
     def save(self):
@@ -193,7 +196,7 @@ class MeshTool:
             return
         i = self.nearest(event)
         if event.button == 3:                       # right click: delete / add
-            if i is not None and 0 < i < len(self.yn) - 1 and len(self.yn) > 3:
+            if i is not None and 0 < i < len(self.yn) - 1:
                 self.yn, self.fn = np.delete(self.yn, i), np.delete(self.fn, i)
             elif i is None and self.yn[0] < event.xdata < self.yn[-1]:
                 j = np.searchsorted(self.yn, event.xdata)
