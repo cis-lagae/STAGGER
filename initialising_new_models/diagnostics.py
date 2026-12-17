@@ -40,9 +40,7 @@ def grid_estimate(table, sim, teff, logg, max_dist=1.5):
 
 def entropy(eos, rho_sim, ee_sim):
     """Specific entropy [erg/g/K] from the EOSrhoe table (arbitrary zero point)."""
-    with contextlib.redirect_stdout(io.StringIO()):
-        return eos.rhoe.lookup_entropy(np.log(np.atleast_1d(rho_sim) * UUR),
-                                       np.log(np.atleast_1d(ee_sim) * UUE))
+    return eos.entropy(np.log(np.atleast_1d(rho_sim) * UUR), np.log(np.atleast_1d(ee_sim) * UUE))
 
 
 def checks(ref, new, mesh, cube, rbot, ebot, sbot, sx, eos, cfg, mesh_info=None):
@@ -74,6 +72,15 @@ def checks(ref, new, mesh, cube, rbot, ebot, sbot, sx, eos, cfg, mesh_info=None)
               f"{float(g['own']['sbot'])/1e8:.4f}, rbot {float(g['own']['rbot']):.4g}")
     except (OSError, ValueError, AttributeError) as err:
         p(f"s_bot [1e8 erg/g/K]: new {sbot/1e8:.4f} (grid check skipped: {err})")
+
+    if 'ds' in new:
+        i = np.argmin(np.abs(new['logtau'] - cfg.logtau_match))
+        p(f"s_bot target {cfg.sbot_target/1e8:.4f}e8 (pure scaling gave {new['sbot_scaled']/1e8:.4f}e8): extra entropy "
+          f"ds = {new['ds']/1e8:.4f}e8 in 1D model B below log tau = {cfg.logtau_match} ({new['w_kind']}), "
+          f"{new['sbot_iter']} secant steps; mean s at the match: scaled {new['s_scaled'][i]/1e8:.4f}e8, new {new['s'][i]/1e8:.4f}e8")
+    ds_dy = np.diff(new['s'][new['logtau'] > cfg.logtau_match])
+    p(f"mean entropy below log tau = {cfg.logtau_match}: "
+      f"{'monotonic (rises with depth)' if np.all(ds_dy >= -1e-3 * np.ptp(new['s'])) else 'NOT monotonic: decreases with depth somewhere'}")
 
     # mesh
     for lab, ym, dx in (('ref', ref['mesh']['ym'], ref['sx'] / np.size(ref['mesh']['xm'])),
@@ -153,6 +160,19 @@ def figures(ref, new, marcs, mesh, mesh_info, cube, sx, cfg, fname):
         ax.axvline(cfg.logtau_match, color='grey', ls=':')
         ax.set(xlabel='log tau_Ross', ylabel=r'$\nabla = d\ln T / d\ln P$', ylim=(0, 0.8),
                title=r'temperature gradient vs adiabatic gradient ($\nabla > \nabla_{ad}$: superadiabatic)')
+        ax.legend()
+        pdf.savefig(fig); plt.close(fig)
+
+        fig, ax = plt.subplots()
+        ax.plot(ref['logtau'], new['s_ref'] / 1e8, 'b-', label=f'3D {cfg.ref_sim} (ref)')
+        if 's_scaled' in new:
+            ax.plot(new['logtau'], new['s_scaled'] / 1e8, 'c-', label='3D new, pure scaling')
+            ax.plot(new['logtau'], new['s'] / 1e8, 'm--', label=f'3D new, s_bot target {cfg.sbot_target/1e8:.3f}e8')
+        else:
+            ax.plot(new['logtau'], new['s'] / 1e8, 'm--', label='3D new')
+        ax.axvline(cfg.logtau_match, color='grey', ls=':')
+        ax.set(xlabel='log tau_Ross', ylabel=r'$s(\langle\rho\rangle, \langle e\rangle)$ [$10^8$ erg/g/K, table zero point]',
+               title='entropy of the mean structure')
         ax.legend()
         pdf.savefig(fig); plt.close(fig)
 

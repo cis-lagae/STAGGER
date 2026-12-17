@@ -42,6 +42,12 @@ class Config:
     # --- method ---------------------------------------------------------------------------
     logtau_match: float = 2.0      # above: scaled T(tau) + hydrostatic eq.; below: adiabat
     ratio_smooth: float = 0.0      # smoothing of the MARCS T-ratio spline (0 = interpolating)
+    # bottom entropy: None = as given by the scaling; a value [erg/g/K, EOSrhoe table zero point, as in
+    # report.txt] raises (or lowers) the entropy of 1D model B below logtau_match so that the new s_bot
+    # equals it. The extra entropy follows the shape of the reference's mean entropy rise below
+    # logtau_match (fallback: a cosine ramp over sbot_ramp dex). The atmosphere is unchanged.
+    sbot_target: float = 6.90e8 #Use None to use automatic scaling!
+    sbot_ramp: float = 1.0
 
     # --- grid -----------------------------------------------------------------------------
     nx: int = 240                  # horizontal points (nx = nz); vertical = reference ny
@@ -89,6 +95,7 @@ def identity_test_config(**kw):
     """Reference -> reference (target = ref_sim, ref_teff, ref_logg; marcs_B = marcs_A):
     must reproduce the reference. Output in output/identity_<ref_sim> unless out_dir is given."""
     c = Config(**{'mesh_mode': 'homologous', 'mesh_zero_tau1': False, **kw})
+    c.sbot_target = None
     c.new_sim, c.new_ver, c.new_teff, c.new_logg = c.ref_sim, '99', c.ref_teff, c.ref_logg
     c.marcs_B = c.marcs_A
     if kw.get('out_dir') is None:

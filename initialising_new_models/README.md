@@ -48,6 +48,21 @@ A run takes about 20 s and writes about 330 MB.
 3. **Differential scaling** (`mean_model.scale_reference`): the B/A ratios of ρ, e and dy/dlogτ are applied
    to the 3D reference mean on its own ⟨log τ⟩ layers. Differences between 1D and 3D (turbulent pressure,
    inhomogeneities) cancel. The identity case is exact.
+   - Optional bottom-entropy target (`sbot_target` in `config.py`, erg/g/K on the EOSrhoe table zero point as
+     in `report.txt`; default None = pure scaling). The scaling can give too low an s_bot for giants: the MARCS
+     T ratio is only used down to log τ = 2, while the 3D entropy jump reaches much deeper. With a target, model B
+     gets an extra entropy Δs·w(log τ) below `logtau_match`. Zone 2 is then hydrostatic with this prescribed
+     entropy rise: dlnρ/dy = (ρg − (∂P/∂e)_ρ T ds/dy)/(Γ1 P), de = T ds + (P/ρ) dlnρ. Below the rise it is again
+     an adiabat, at the higher entropy.
+     - w is the reference's own mean entropy rise below the match, normalised from 0 to 1. If the reference
+       has no rise there, a cosine ramp over `sbot_ramp` dex is used.
+     - Δs is found by a secant iteration so that the new s_bot equals the target.
+     - Model A, and everything above `logtau_match`, are unchanged. The ratios are applied to the 3D reference
+       as before.
+     - `report.txt` gives Δs and the s_bot of the pure scaling. `diagnostics.pdf` has a page with the mean
+       entropy: reference, pure scaling and new model.
+     - A higher s_bot gives a lower density and a deeper model: design a new mesh, because an old
+       `mesh_design.npz` no longer fits.
 4. **Bottom boundary** (`mean_model.bottom_values`): rbot and ebot (per volume, simulation units) come from the
    bottom layer of the new mean, with the reference's inflow/mean ratios. The bottom entropy s_bot is written as
    a comment below `ebot` in `input.txt`.
@@ -112,7 +127,7 @@ A run takes about 20 s and writes about 330 MB.
 | `eos.py` | EOS wrapper around two `CEOStab` instances (rhoe, rhot): P, T, α, Γ1, ∇_ad, inversions; unit constants |
 | `reference.py` | reference mean, mesh, header values |
 | `marcs.py` | MARCS models and their T ratio |
-| `mean_model.py` | 1D models, differential scaling, rbot/ebot, time-scale ratio |
+| `mean_model.py` | 1D models, differential scaling, optional s_bot target, rbot/ebot, time-scale ratio |
 | `mesh.py` | horizontal size, vertical mesh modes, ghost zones |
 | `mesh_design.py` | guide function (inputs from the scaled model or the reference), node curve, stretch, automatic nodes, checks |
 | `mesh_tool.py` | interactive Qt mesh tool (also standalone on a `mesh_inputs.npz`) |
@@ -208,4 +223,7 @@ python trim_top.py     t40g50m00 00 --snap 71      # remove top layers, then new
   point than t45 (138 dx vs 125 dx over 230 points), so its bottom is coarser than the reference (1.35).
 - **`yixiao` mesh**: with its own fits the top has dy/dx ≈ 2.3. The `test_run_scale` settings
   (tau_limit=3000, slope_in=0.0172) overshoot the bottom by 0.13 Mm.
+- **t55g25m40** (from t55g30m40, pure scaling): s_bot = 4.93e8 relaxed to Teff ≈ 5260 K instead of 5500 K.
+  Use `sbot_target`. About 6.9e8 is estimated by interpolating Teff(s_bot) at log g 2.5 between that run and
+  grid t50g25m40. With 6.9e8: Δs = 1.17e8 in model B, rbot 38.3 → 25.7, and the model is 40 Mm deeper.
 - Only snapshot 00499 is used. Add more to `ref_snaps` when they are available.

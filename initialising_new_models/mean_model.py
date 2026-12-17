@@ -11,6 +11,12 @@ New mean structure by differential scaling of the reference 3D mean.
 2. The ratios B/A of rho, e and dy/dlog tau are applied to the reference 3D mean on its
    own log tau scale. A = B reproduces the reference exactly, and 3D effects of the
    reference (turbulent pressure, fluctuations) are carried over.
+3. Optional bottom-entropy target (cfg.sbot_target): below logtau_match, model B gets an
+   extra entropy ds * w(log tau), w rising from 0 at the match to 1 at the bottom. Zone 2 is
+   then hydrostatic with a prescribed entropy rise (below it: an adiabat at the new entropy):
+         dln rho/dy = (rho g - P_e T ds/dy) / (Gamma1 P),  de/dy = T ds/dy + P/rho dln rho/dy
+   with P_e = (dP/de)_rho. ds is found by a secant iteration so that the s_bot of the new
+   model equals the target. Model A and the atmosphere are unchanged.
 """
 import numpy as np
 from scipy.integrate import solve_ivp, cumulative_trapezoid
@@ -21,10 +27,12 @@ LN10 = np.log(10.0)
 G_SUN = 2.74e4                                            # [cm/s^2]
 
 
-def build_1d(T_of_logtau, eos, g, logtau_top, logtau_match, logtau_bot, lnr_guess=-20.0):
+def build_1d(T_of_logtau, eos, g, logtau_top, logtau_match, logtau_bot, lnr_guess=-20.0,
+             ds=0.0, dw_dlogtau=None):
     """
     1D model on a fine log tau grid from logtau_top to logtau_bot (CGS, y [cm], y=0 at tau=1).
-    T_of_logtau is used down to logtau_match; below that the model follows an adiabat.
+    T_of_logtau is used down to logtau_match; below that the model follows an adiabat, or, with
+    ds != 0, an entropy rise s = s_match + ds * w(log tau) (dw_dlogtau = dw/dlog tau).
     """
     state = {'lnr': lnr_guess}
 
@@ -63,8 +71,15 @@ def build_1d(T_of_logtau, eos, g, logtau_top, logtau_match, logtau_bot, lnr_gues
         lnr, e = s[0], s[1]
         lne = np.log(e)
         P = np.exp(eos.lnP(lnr, lne)[0])
-        dlnr = np.exp(lnr) * g / (eos.gamma1(lnr, lne)[0] * P)
-        return [dlnr, P * np.exp(-lnr) * dlnr, np.exp(eos.lnalpha(lnr, lne)[0])]
+        alpha = np.exp(eos.lnalpha(lnr, lne)[0])
+        if ds != 0.0:                                     # prescribed entropy rise ds/dy
+            dsdy = ds * dw_dlogtau(np.log10(s[2])) * alpha / (s[2] * LN10)
+            TdS = np.exp(eos.lnT(lnr, lne)[0]) * dsdy                   # T ds/dy
+            P_e = P / e * eos.dlnP_dlne(lnr, lne)[0]                      # (dP/de)_rho
+        else:
+            TdS = P_e = 0.0
+        dlnr = (np.exp(lnr) * g - P_e * TdS) / (eos.gamma1(lnr, lne)[0] * P)
+        return [dlnr, TdS + P * np.exp(-lnr) * dlnr, alpha]
 
     def reach_bottom(y, s):
         return np.log10(s[2]) - logtau_bot
@@ -96,17 +111,39 @@ def build_1d(T_of_logtau, eos, g, logtau_top, logtau_match, logtau_bot, lnr_gues
     return m
 
 
-def scale_reference(ref, marcs, eos, cfg):
+def entropy_weight(ref, eos, cfg):
     """
-    New mean structure on the reference layers (simulation units).
-    Returns dict with ym, rho, ee, tt, logtau and the two 1D models (A, B).
+    Shape w(log tau) of the extra entropy below logtau_match, and dw/dlog tau: the reference's
+    mean entropy rise below the match, made monotonic and normalised to 0 at the match and 1 at
+    the bottom. If the reference has (almost) no rise there, a cosine ramp over cfg.sbot_ramp dex.
+    Returns (dw_dlogtau, w on the reference layers, kind).
     """
     lt = ref['logtau']
-    T_ref = PchipInterpolator(lt, ref['tt'], extrapolate=True)
-    g_A, g_B = 10**cfg.ref_logg, 10**cfg.new_logg
-    top, bot = lt[0], lt[-1] + 0.01
-    A = build_1d(lambda x: T_ref(x), eos, g_A, top, cfg.logtau_match, bot)
-    B = build_1d(lambda x: T_ref(x) * marcs.fT(x), eos, g_B, top, cfg.logtau_match, bot)
+    s = eos.entropy(np.log(ref['rho'] * UUR), np.log(ref['ee'] * UUE))
+    below = lt > cfg.logtau_match
+    rise = s[-1] - np.interp(cfg.logtau_match, lt, s)
+    if below.sum() >= 4 and rise > 0.05 * np.ptp(s):
+        x = np.concatenate([[cfg.logtau_match], lt[below]])
+        w = np.maximum.accumulate(np.concatenate([[np.interp(cfg.logtau_match, lt, s)], s[below]]))
+        w = (w - w[0]) / (w[-1] - w[0])
+        f = PchipInterpolator(x, w, extrapolate=False)
+        df = f.derivative()
+        kind = 'reference entropy shape'
+        def dw(xx):
+            return float(df(xx)) if x[0] <= xx <= x[-1] else 0.0
+        w_ref = np.where(lt <= x[0], 0.0, np.where(lt >= x[-1], 1.0, np.nan_to_num(f(lt))))
+    else:
+        x0, h = cfg.logtau_match, cfg.sbot_ramp
+        kind = f'cosine ramp over {h} dex'
+        def dw(xx):
+            return 0.5 * np.pi / h * np.sin(np.pi * (xx - x0) / h) if x0 <= xx <= x0 + h else 0.0
+        w_ref = np.clip(0.5 * (1 - np.cos(np.pi * np.clip(lt - x0, 0, h) / h)), 0, 1)
+    return dw, w_ref, kind
+
+
+def _apply_ratios(ref, A, B, eos):
+    """Apply the 1D ratios B/A to the reference 3D mean (simulation units)."""
+    lt = ref['logtau']
 
     def on_ref(m, key):
         return interp1d(m['logtau'], m[key], kind='cubic')(lt)
@@ -134,6 +171,55 @@ def scale_reference(ref, marcs, eos, cfg):
     new['P'] = np.exp(eos.lnP(lnr, lne)) / UUP
     # reference pressure from the EOS at the same (mean) variables, for consistent ratios
     new['P_ref'] = np.exp(eos.lnP(np.log(ref['rho'] * UUR), np.log(ref['ee'] * UUE))) / UUP
+    new['s'] = eos.entropy(lnr, lne)
+    return new
+
+
+def sbot_of(new, ref, eos):
+    """Entropy of the bottom inflow (rbot, ebot of bottom_values) [erg/g/K]."""
+    rbot, ebot = bottom_values(new, ref)
+    return eos.entropy(np.log(rbot * UUR), np.log(ebot / rbot * UUE))[0]
+
+
+def scale_reference(ref, marcs, eos, cfg, tol=1e5, itmax=20):
+    """
+    New mean structure on the reference layers (simulation units).
+    Returns dict with ym, rho, ee, tt, logtau and the two 1D models (A, B).
+    With cfg.sbot_target, model B gets the extra entropy ds below logtau_match (see module doc);
+    then also ds, sbot_scaled (s_bot of the pure scaling), s_scaled, w and the iteration count.
+    """
+    lt = ref['logtau']
+    T_ref = PchipInterpolator(lt, ref['tt'], extrapolate=True)
+    g_A, g_B = 10**cfg.ref_logg, 10**cfg.new_logg
+    top, bot = lt[0], lt[-1] + 0.01
+    A = build_1d(lambda x: T_ref(x), eos, g_A, top, cfg.logtau_match, bot)
+
+    def make(ds, dw=None):
+        B = build_1d(lambda x: T_ref(x) * marcs.fT(x), eos, g_B, top, cfg.logtau_match, bot,
+                     ds=ds, dw_dlogtau=dw)
+        return _apply_ratios(ref, A, B, eos)
+
+    new = make(0.0)
+    new['s_ref'] = eos.entropy(np.log(ref['rho'] * UUR), np.log(ref['ee'] * UUE))
+    if cfg.sbot_target is None:
+        return new
+
+    s0 = sbot_of(new, ref, eos)
+    scaled = new
+    dw, w_ref, kind = entropy_weight(ref, eos, cfg)
+    # secant on ds: f(ds) = s_bot(ds) - target
+    x0, f0 = 0.0, s0 - cfg.sbot_target
+    x1 = -f0
+    for it in range(1, itmax + 1):
+        new = make(x1, dw)
+        f1 = sbot_of(new, ref, eos) - cfg.sbot_target
+        if abs(f1) < tol:
+            break
+        x0, f0, x1 = x1, f1, x1 - f1 * (x1 - x0) / (f1 - f0)
+    else:
+        raise RuntimeError(f's_bot target {cfg.sbot_target:.4e} not reached (last error {f1:.3e})')
+    new['s_ref'] = scaled['s_ref']
+    new.update(ds=x1, sbot_scaled=s0, sbot_iter=it, s_scaled=scaled['s'], w=w_ref, w_kind=kind)
     return new
 
 

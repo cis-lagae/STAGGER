@@ -43,6 +43,15 @@ class EOS:
         lnP = self.lnP(lnr, lne)
         return self._e(lnr, lne, 0, 2) + np.exp(lnP - lnr - lne) * self._e(lnr, lne, 0, 1)
 
+    def dlnP_dlne(self, lnr, lne):
+        """(d ln P / d ln e) at constant rho, from the table derivative."""
+        return self._e(lnr, lne, 0, 1)
+
+    def entropy(self, lnr, lne):
+        """Specific entropy [erg/g/K] from the EOSrhoe table (arbitrary zero point)."""
+        with contextlib.redirect_stdout(io.StringIO()):
+            return self.rhoe.lookup_entropy(np.atleast_1d(lnr), np.atleast_1d(lne))
+
     def nabla_ad(self, lnr, lne):
         """dlnT/dlnP at constant entropy (de = P/rho^2 drho)."""
         lnP = self.lnP(lnr, lne)
