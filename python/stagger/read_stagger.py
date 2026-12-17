@@ -259,19 +259,27 @@ def uz(rho,pz):
 #-------------------------------------------------------------------------------
 def Shifts(dir, num_axis, cube):
     """
-        Roll up or down a variable from its initial position
-        dir: direction x, y or z
+        Shift a variable half a cell up or down along one axis (5th-order interpolation),
+        identical to xup/xdn/... in the Fortran code (stagger-code-master/src/stagger.f90).
+
+        dir: 'up'   : f at the cell face i-1/2 -> value at the cell centre i
+                      (= a(f[i]+f[i+1]) + b(f[i-1]+f[i+2]) + c(f[i-2]+f[i+3]))
+             'down' : f at the cell centre i   -> value at the cell face i-1/2
+                      (= a(f[i]+f[i-1]) + b(f[i+1]+f[i-2]) + c(f[i+2]+f[i-3]))
         num_axis: index in array x=0, y=1, z=2
         cube: dataset
+
+        The shift is periodic (np.roll): near the top and bottom of the vertical (y) axis
+        the result mixes in values from the other boundary (ghost zones only).
     """
-    a = 75.0/120.0
-    b = -25.0/256.0
     c = 3.0/256.0
+    b = -25.0/256.0
+    a = 0.5 - b - c     # = 150/256, weights sum to 1
 
     if dir == 'up':
-        val = 1
+        val = -1        # np.roll(cube, -1)[i] = cube[i+1]
     if dir == 'down':
-        val = -1
+        val = 1         # np.roll(cube, +1)[i] = cube[i-1]
     return a*(cube+np.roll(cube, val*1, axis = num_axis)) + b*(np.roll(cube, val*-1, axis = num_axis)+np.roll(cube, val*2, axis = num_axis)) + c*(np.roll(cube, val*-2, axis = num_axis)+np.roll(cube, val*3, axis = num_axis))
 
 """
