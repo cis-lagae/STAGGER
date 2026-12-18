@@ -139,7 +139,8 @@ A run takes about 20 s and writes about 330 MB.
 | `make_new_ym_Lv1.py`, `smooth_boxcar_Lv0.py`, `append_ghost_Lv0.py` | Yixiao Zhou's mesh routines, copied unchanged (mesh mode `yixiao` only) |
 | `remesh_model.py` | new mesh for a relaxing model, written as version ver+1 (see below) |
 | `trim_top.py` | trim top layers of a relaxing model, re-mesh, write version ver+1 (see below) |
-| `snapshot_tools.py` | shared code of the two: read, mean structure, guide inputs, mesh, PCHIP interpolation, write, checks |
+| `extend_top.py` | extend the top of a relaxing model (isothermal hydrostatic layers), re-mesh, write version ver+1 |
+| `snapshot_tools.py` | shared code of the three: read, mean structure, guide inputs, mesh, PCHIP interpolation, write, checks |
 
 Shared routines of this repository: `python/stagger/` (`read_stagger`, `read_hav`, `write_stagger`) and
 `python/EOS/CEOStab.py`; EOS tables from `convec_tables/`.
@@ -173,7 +174,7 @@ Copy the files to `runs_stagger/<new_sim>/` yourself to run them. Nothing is wri
 
 ## Continuing a relaxing model: re-mesh and trim
 While a new model relaxes, the photosphere can move (the pot of fine cells should follow it), and the
-top can turn out to be too high. Two scripts read a snapshot of version `ver` and write version `ver+1`
+top can turn out to be too high. Three scripts read a snapshot of version `ver` and write version `ver+1`
 (`00` → `01`) with the same number of points (240 = 230 physical + 2 × 5 ghost zones):
 ```bash
 python remesh_model.py t40g50m00 00 --snap 71      # new mesh, same extent
@@ -209,6 +210,20 @@ python trim_top.py     t40g50m00 00 --snap 71      # remove top layers, then new
 - **Tests** (t45g50m00 snapshot 00499):
   - re-mesh onto its own mesh (`--mesh file`): the snapshot is reproduced to 2e-6, and sy and the mesh are identical;
   - trimming 15 layers with the `pot` mesh changes mass and energy by 4e-6 and 7e-6, and ⟨T⟩ by ≤ 2e-4.
+- **Extend the top** (`extend_top.py`): when the photosphere has moved up towards the top boundary
+  (e.g. a giant that expanded after a higher s_bot), layers are added on top before re-meshing:
+  ```bash
+  python extend_top.py t55g25m40 00 --snap 68 --path <run>/V00 --out <run>/V01
+  ```
+  - The layers have the top cell spacing, and as many are added as needed for a mean ⟨log τ_Ross⟩ ≤ `LOGTAU_TOP`
+    (−6, a module constant) at the new top.
+  - Fill: isothermal, column by column (T and velocities of the top layer). The density falls with the pressure
+    scale height ⟨P⟩/(⟨ρ⟩ g) of the top layer, and e comes from the (ρ, T) EOS table. g is `gy` from `input.txt`.
+  - No confirmation step: `extend_preview.png` (old and added ⟨T⟩, ⟨ρ⟩ and ⟨log τ⟩) is saved in the output folder
+    for checking afterwards. The mesh is designed on the extended model with the old number of points. The rest
+    is as for the re-mesh.
+  - t55g25m40 (s_bot target) V00 snapshot 68: 29 layers, 37.1 Mm (H = 7.3 Mm), ⟨log τ⟩_top −3.04 → −6.00.
+    Mass and energy change by 2e-5 and 4e-5 with the `pot` mesh.
 - **Limits**: HD snapshots only, one snapshot per file.
 
 ## Known caveats (t40g50m00, December 2026)

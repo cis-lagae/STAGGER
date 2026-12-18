@@ -6,7 +6,8 @@ a new vertical mesh with the same number of points is designed on the remaining 
 (mesh_tool.py / mesh_design.py), the 3D snapshot is interpolated onto it, and version ver+1 is
 written: <sim><ver+1>.scr, .msh, .dx, input.txt (copy of the old one with new names and sy).
 
-Used by remesh_model.py (ntrim = 0) and trim_top.py (interactive choice of ntrim).
+Used by remesh_model.py (ntrim = 0), trim_top.py (interactive choice of ntrim) and extend_top.py
+(isothermal hydrostatic layers added on top first: extend_top / top_logtau_after_extension).
 Arrays are [x, y, z]; y is vertical (positive into the star); 5 ghost zones top and bottom.
 """
 import os, io, contextlib, datetime
@@ -124,6 +125,105 @@ def inputs_from_snapshot(st, mesh, sim, ver, ntrim=0):
     return {'sim': f'{sim}{next_ver(ver)}', 'y': st['y'][sl], 'logtau': st['logtau'][sl], 'w': st['w'][sl],
             'nabla': st['nabla'][sl], 'dx': dx, 'n': int(len(st['y'])), 'logtau_match': float('nan'),
             'ref_ym': np.ravel(mesh['ym']).astype(float), 'ref_dx': dx, 'ref_sim': f'{sim}{ver} (old mesh)'}
+
+
+# ------------------------------------------------------------------------------------------
+# extend the top
+# ------------------------------------------------------------------------------------------
+def gravity(input_file):
+    """gy [sim units] from a Stagger namelist."""
+    with open(input_file) as f:
+        v = namelist._get(f.read(), 'gy')
+    if v is None:
+        raise ValueError(f'{input_file}: no gy')
+    return float(v.replace('d', 'e').replace('D', 'e'))
+
+
+def _top_layer(data):
+    """Top physical layer (all variables, float64)."""
+    return {k: data[k][:, NG, :].astype(float) for k in VARS}
+
+
+def top_scale_height(data, eos, gy):
+    """Isothermal pressure scale height H = <P>/(<rho> g) of the top physical layer [Mm]."""
+    t = _top_layer(data)
+    lnr = np.log(t['rho']).ravel() + np.log(UUR)
+    lne = np.log(t['e'] / t['rho']).ravel() + np.log(UUE)
+    P = np.exp(eos.lnP(lnr, lne)).mean() / UUP
+    return P / (t['rho'].mean() * gy)
+
+
+def _extension_layers(data, dist, H, eos):
+    """
+    Layers at heights dist [Mm] (> 0) above the top physical layer: in every column the T and the
+    velocities of the top layer, density falling as exp(-dist/H), e from the EOS (rho, T) table.
+    Returns rho, e, tt, px, py, pz [x, k, z].
+    """
+    t = _top_layer(data)
+    f = np.exp(-np.asarray(dist, float) / H)[None, :, None]
+    out = {'rho': t['rho'][:, None, :] * f}
+    T = np.broadcast_to(t['tt'][:, None, :], out['rho'].shape)
+    lne = eos.lne_rT((np.log(out['rho']) + np.log(UUR)).ravel(), np.log(T).ravel()).reshape(T.shape)
+    out['e'] = out['rho'] * np.exp(lne) / UUE
+    out['tt'] = np.array(T)
+    for k in ('px', 'py', 'pz'):
+        out[k] = t[k][:, None, :] * f
+    return out
+
+
+def top_logtau_after_extension(mesh, data, eos, gy, logtau_target, kmax=400):
+    """
+    Smallest number k of layers (top spacing) to add so that <log tau_Ross> at the new top is at
+    most logtau_target, with the same definitions as mean_structure (mean alpha per layer,
+    tau_top = alpha_0 H_alpha). Returns (k or None, logtau_top for 0..k, dy_top, H).
+    """
+    ym = np.ravel(mesh['ym'])[NG:-NG].astype(float)
+    dy = ym[1] - ym[0]
+    H = top_scale_height(data, eos, gy)
+
+    def mean_alpha(rho, e):
+        lnr = np.log(rho).ravel() + np.log(UUR)
+        lne = np.log(e / rho).ravel() + np.log(UUE)
+        return np.exp(eos.lnalpha(lnr, lne)).mean() * UUL
+
+    a = [mean_alpha(data['rho'][:, NG + 1, :].astype(float), data['e'][:, NG + 1, :].astype(float)),
+         mean_alpha(data['rho'][:, NG, :].astype(float), data['e'][:, NG, :].astype(float))]   # bottom up
+    lt = []
+    for k in range(kmax + 1):
+        if k:
+            ext = _extension_layers(data, [k * dy], H, eos)
+            a.append(mean_alpha(ext['rho'][:, 0, :], ext['e'][:, 0, :]))
+        Ha = dy / np.log(a[-2] / a[-1]) if a[-2] > a[-1] else dy
+        lt.append(np.log10(a[-1] * Ha))
+        if lt[-1] <= logtau_target:
+            return k, np.array(lt), dy, H
+    return None, np.array(lt), dy, H
+
+
+def extend_top(mesh, data, eos, k, gy):
+    """
+    Mesh and snapshot with k layers added above the top physical layer (spacing = top spacing),
+    filled isothermally (T per column of the top layer) in hydrostatic equilibrium with the
+    scale height of the top layer; velocities of the top layer (momenta scale with rho); e from
+    the EOS (rho, T) table. Ghost zones: copies of the edge layers. Returns (mesh, data, H).
+    """
+    ny = data['rho'].shape[1]
+    y = np.ravel(mesh['ym'])[NG:ny - NG].astype(float)
+    dy = y[1] - y[0]
+    H = top_scale_height(data, eos, gy)
+    dist = dy * np.arange(k, 0, -1)
+    y_new = np.concatenate([y[0] - dist, y])
+    new_mesh = full_mesh(mesh, add_ghosts(y_new, mesh['ym']))
+    ext = _extension_layers(data, dist, H, eos)
+    nyn = ny + k
+    out = {}
+    for v in VARS:
+        a = np.empty((data[v].shape[0], nyn, data[v].shape[2]), np.float32)
+        a[:, NG:NG + k, :] = ext[v]
+        a[:, NG + k:, :] = data[v][:, NG:, :]
+        a[:, :NG, :] = a[:, NG:NG + 1, :]
+        out[v] = a
+    return new_mesh, out, H
 
 
 # ------------------------------------------------------------------------------------------
@@ -275,13 +375,13 @@ def compare(st_old, st_new, old_mesh, new_mesh, ntrim):
             'T_dev': np.max(np.abs(np.interp(st_new['y'], yo, st_old['T'][ntrim:]) / st_new['T'] - 1))}
 
 
-def report_text(src, out_dir, sim, ver, new_ver, ntrim, mesh_info, cmp):
+def report_text(src, out_dir, sim, ver, new_ver, change, mesh_info, cmp):
     c, c0 = cmp['new'], cmp['old']
     lines = [
         f'{datetime.datetime.now():%Y-%m-%d %H:%M}  {sim}{ver} -> {sim}{new_ver}',
         f'source snapshot : {src}',
         f'written to      : {out_dir}',
-        f'top layers trimmed: {ntrim}',
+        f'change           : {change}',
         f"mesh mode        : {mesh_info['mode_used']}, active limit {mesh_info['active']}",
         f'sy [Mm]          : old {cmp["sy_old"]:.6f}, new {cmp["sy_new"]:.6f}',
         f'top <log tau>    : old {cmp["logtau_top_old"]:.3f}, new {cmp["logtau_top_new"]:.3f}',
@@ -333,27 +433,35 @@ def check_figure(st_old, st_new, old_mesh, new_mesh, ntrim, title, fname):
 # driver
 # ------------------------------------------------------------------------------------------
 def make_new_version(sim, ver, mesh, data, src, path, out_dir, ntrim=0, mesh_mode='interactive',
-                     mesh_file=None, eos=None, st=None):
-    """Trim ntrim top layers (0 = none), new mesh, interpolate, write version ver+1 with checks."""
+                     mesh_file=None, eos=None, st=None, change=None, n_phys=None):
+    """
+    Trim ntrim top layers (0 = none), new mesh, interpolate, write version ver+1 with checks.
+    change: text for the namelist comment, report and figure title (default: 'N top layers trimmed').
+    n_phys: number of physical layers of the new mesh (default: as `mesh`; extend_top.py passes the
+    count of the run before the extension).
+    """
     eos = eos or default_eos()
     new_ver = next_ver(ver)
     check_out_dir(out_dir, sim, new_ver)
     os.makedirs(out_dir, exist_ok=True)
     st = st or mean_structure(mesh, data, eos)
     inp = inputs_from_snapshot(st, mesh, sim, ver, ntrim)
+    if n_phys is not None:
+        inp['n'] = int(n_phys)
+    change = change or f'{ntrim} top layers trimmed'
     ym, info = new_vertical_mesh(inp, mesh_mode, out_dir, mesh_file)
     new_mesh = full_mesh(mesh, ym)
     print('interpolating the snapshot onto the new mesh ...', flush=True)
     new_data = interpolate_cube(mesh, data, new_mesh)
     note = (f'{sim}{new_ver}: from {os.path.basename(src)} of {sim}{ver}; '
-            f'{ntrim} top layers trimmed; re-meshed ({info["mode_used"]})')
+            f'{change}; re-meshed ({info["mode_used"]})')
     write_version(out_dir, sim, new_ver, new_data, new_mesh, os.path.join(path, 'input.txt'), note, path)
     st_new = mean_structure(new_mesh, new_data, eos)
     cmp = compare(st, st_new, mesh, new_mesh, ntrim)
-    rep = report_text(src, out_dir, sim, ver, new_ver, ntrim, info, cmp)
+    rep = report_text(src, out_dir, sim, ver, new_ver, change, info, cmp)
     with open(os.path.join(out_dir, 'remesh_report.txt'), 'w') as f:
         f.write(rep + '\n')
-    check_figure(st, st_new, mesh, new_mesh, ntrim, f'{sim}{ver} -> {sim}{new_ver} ({ntrim} layers trimmed)',
+    check_figure(st, st_new, mesh, new_mesh, ntrim, f'{sim}{ver} -> {sim}{new_ver} ({change})',
                  os.path.join(out_dir, 'remesh_check.png'))
     print(rep)
     return new_mesh, new_data, cmp
